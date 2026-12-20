@@ -1,0 +1,170 @@
+import { BadRequestException, Body, Controller, Delete, Get, NotFoundException, Param, Patch, Post, Query } from '@nestjs/common';
+import { ApiProperty, ApiPropertyOptional, ApiTags } from '@nestjs/swagger';
+import { Type } from 'class-transformer';
+import { ArrayMaxSize, ArrayMinSize, IsArray, IsBoolean, IsDateString, IsIn, IsInt, IsObject, IsOptional, IsString, Max, MaxLength, Min, MinLength } from 'class-validator';
+import type { FeedFilters, SourceKind } from '../../../../packages/shared/src';
+import { NewsAI } from './ai';
+import { Collection } from './collection';
+import { Database, mode, reviewer } from './database';
+import { NewsService, reportView } from './news.service';
+
+const flags = ['unread', 'bookmarks', 'breaking'] as const;
+const kinds = ['LOCAL', 'SOCIAL', 'INTERNATIONAL', 'DISCOVERY', 'WORLD', 'MANUAL'] as const;
+
+class FeedQuery implements FeedFilters {
+  @ApiPropertyOptional() @IsOptional() @IsString() @MaxLength(200) q?: string;
+  @ApiPropertyOptional() @IsOptional() @IsString() @MaxLength(160) source?: string;
+  @ApiPropertyOptional({ enum: kinds }) @IsOptional() @IsIn(kinds) kind?: SourceKind;
+  @ApiPropertyOptional() @IsOptional() @IsString() @MaxLength(100) section?: string;
+  @ApiPropertyOptional({ enum: flags }) @IsOptional() @IsIn(flags) flag?: FeedFilters['flag'];
+  @ApiPropertyOptional({ enum: ['feed', 'discovery', 'world:US', 'world:GB', 'world:AE'] }) @IsOptional() @IsIn(['feed', 'discovery', 'world:US', 'world:GB', 'world:AE']) region?: string;
+  @ApiPropertyOptional({ enum: ['fa', 'en'] }) @IsOptional() @IsIn(['fa', 'en']) language?: string;
+  @ApiPropertyOptional({ enum: ['1', '6', '24', '168'] }) @IsOptional() @IsIn(['1', '6', '24', '168']) period?: FeedFilters['period'];
+  @ApiPropertyOptional() @IsOptional() @IsString() @MaxLength(160) group?: string;
+  @ApiPropertyOptional() @IsOptional() @IsString() @MaxLength(160) cursor?: string;
+  @ApiPropertyOptional() @IsOptional() @IsDateString() until?: string;
+}
+class StateBody {
+  @ApiPropertyOptional() @IsOptional() @IsBoolean() read?: boolean;
+  @ApiPropertyOptional() @IsOptional() @IsBoolean() bookmarked?: boolean;
+  @ApiPropertyOptional() @IsOptional() @IsBoolean() breaking?: boolean;
+}
+class EnabledBody { @ApiProperty() @IsBoolean() enabled!: boolean; }
+class PreferencesBody {
+  @ApiPropertyOptional({ enum: ['comfortable', 'compact'] }) @IsOptional() @IsIn(['comfortable', 'compact']) density?: string;
+  @ApiPropertyOptional() @IsOptional() @IsInt() @Min(300) @Max(520) feedWidth?: number;
+  @ApiPropertyOptional() @IsOptional() @IsBoolean() navCollapsed?: boolean;
+  @ApiPropertyOptional({ type: [String] }) @IsOptional() @IsArray() @ArrayMinSize(1) @ArrayMaxSize(60) @IsString({ each: true }) @MaxLength(60, { each: true }) keywords?: string[];
+}
+class TitleBody {
+  @ApiProperty() @IsString() @MinLength(1) @MaxLength(500) title!: string;
+}
+class ManualBody extends TitleBody {
+  @ApiProperty() @IsString() @MaxLength(2_000) url!: string;
+  @ApiPropertyOptional() @IsOptional() @IsString() @MaxLength(50_000) text?: string;
+  @ApiPropertyOptional() @IsOptional() @IsString() @MaxLength(160) sourceId?: string;
+}
+class EventBody extends TitleBody {
+  @ApiProperty({ type: [String] }) @IsArray() @ArrayMaxSize(200) @IsString({ each: true }) reportIds!: string[];
+  @ApiPropertyOptional({ type: [String] }) @IsOptional() @IsArray() @ArrayMaxSize(30) @IsString({ each: true }) mergeIds?: string[];
+  @ApiPropertyOptional() @IsOptional() @IsString() eventId?: string;
+}
+class GroupBody extends TitleBody {
+  @ApiProperty({ type: [String] }) @IsArray() @ArrayMaxSize(40) @IsString({ each: true }) sourceIds!: string[];
+}
+class WatchBody extends GroupBody {
+  @ApiProperty({ type: [String] }) @IsArray() @ArrayMinSize(1) @ArrayMaxSize(30) @IsString({ each: true }) @MaxLength(200, { each: true }) terms!: string[];
+}
+class SavedBody extends TitleBody {
+  @ApiProperty({ type: FeedQuery }) @IsObject() filters!: FeedFilters;
+}
+class IntelQuery {
+  @ApiPropertyOptional({ enum: [1, 6, 24] }) @IsOptional() @Type(() => Number) @IsIn([1, 6, 24]) hours = 6;
+}
+class TrendsQuery {
+  @ApiPropertyOptional({ enum: ['IR', 'US', 'GB', 'AE'] }) @IsOptional() @IsIn(['IR', 'US', 'GB', 'AE']) region = 'IR';
+  @ApiPropertyOptional({ enum: ['true', 'false'] }) @IsOptional() @IsIn(['true', 'false']) iran = 'false';
+}
+class GenerateBody {
+  @ApiProperty({ type: [String] }) @IsArray() @ArrayMinSize(1) @ArrayMaxSize(12) @IsString({ each: true }) sourceIds!: string[];
+  @ApiProperty({ enum: ['neutral', 'formal', 'plain'] }) @IsIn(['neutral', 'formal', 'plain']) tone!: string;
+  @ApiProperty({ enum: ['short', 'medium', 'long'] }) @IsIn(['short', 'medium', 'long']) length!: string;
+  @ApiPropertyOptional() @IsOptional() @IsString() @MaxLength(2_000) instructions?: string;
+  @ApiPropertyOptional() @IsOptional() @IsString() draftId?: string;
+}
+class DraftBody {
+  @ApiProperty() @IsString() @MinLength(1) @MaxLength(400) headline!: string;
+  @ApiProperty() @IsString() @MaxLength(4_000) lead!: string;
+  @ApiProperty() @IsString() @MinLength(1) @MaxLength(50_000) body!: string;
+  @ApiProperty({ type: [Number] }) @IsArray() @ArrayMaxSize(12) @IsInt({ each: true }) citations!: number[];
+}
+const title = (value: string) => {
+  const result = value.trim();
+  if (!result) throw new BadRequestException('عنوان را وارد کنید');
+  return result;
+};
+
+@ApiTags('News')
+@Controller('news')
+export class NewsController {
+  constructor(
+    private readonly news: NewsService, private readonly db: Database,
+    private readonly collector: Collection, private readonly ai: NewsAI,
+  ) {}
+
+  @Get('status') status() { return this.news.status(this.ai.configured); }
+  @Post('refresh') refresh() { void this.collector.refresh(); return { running: this.collector.active }; }
+  @Get('preferences') preferences() { return this.news.preferences(); }
+  @Patch('preferences') updatePreferences(@Body() body: PreferencesBody) {
+    const patch = Object.fromEntries(Object.entries(body).filter(([, value]) => value != null));
+    if (body.keywords && !body.keywords.every(term => term.trim())) throw new BadRequestException('کلیدواژه نمی‌تواند خالی باشد');
+    return this.news.updatePreferences(patch);
+  }
+  @Get('sources') sources() { return this.news.sources(); }
+  @Patch('sources/:id') toggleSource(@Param('id') id: string, @Body() body: EnabledBody) { return this.news.toggleSource(id, body.enabled); }
+  @Patch('endpoints/:id') toggleEndpoint(@Param('id') id: string, @Body() body: EnabledBody) { return this.news.toggleSource(id, body.enabled, true); }
+
+  @Get('reports') feed(@Query() { cursor, until, ...filters }: FeedQuery) { return this.news.feed(filters, cursor, until); }
+  @Get('selected') selected(@Query('ids') ids?: string) {
+    return this.news.reports(typeof ids === 'string' ? ids.slice(0, 2100).split(',').filter(Boolean).slice(0, 12) : []);
+  }
+  @Post('reports') manual(@Body() body: ManualBody) { return this.news.manual({ ...body, title: title(body.title) }); }
+  @Get('reports/:id') report(@Param('id') id: string) { return this.news.report(id); }
+  @Patch('reports/:id') state(@Param('id') id: string, @Body() body: StateBody) { return this.news.state(id, body); }
+  @Post('reports/:id/translate') translate(@Param('id') id: string) { return this.ai.translate(id); }
+
+  @Get('events') events(@Query('q') q?: string) { return this.news.events(typeof q === 'string' ? q.slice(0, 200) : undefined); }
+  @Get('events/:id') event(@Param('id') id: string) { return this.news.event(id); }
+  @Post('events') correct(@Body() body: EventBody) { return this.news.correctEvent(title(body.title), body.reportIds, body.eventId, body.mergeIds); }
+  @Get('intel') intel(@Query() query: IntelQuery) { return this.news.intel(query.hours); }
+  @Get('trends') trends(@Query() query: TrendsQuery) { return this.news.trends(query.region, query.iran === 'true'); }
+
+  @Get('watches') watches() { return this.db.watch.findMany({ where: { mode, userId: reviewer }, orderBy: { createdAt: 'desc' } }); }
+  @Post('watches') watch(@Body() body: WatchBody) {
+    const terms = [...new Set(body.terms.map(term => term.trim()).filter(Boolean))];
+    if (!terms.length) throw new BadRequestException('دست‌کم یک کلیدواژه را وارد کنید');
+    return this.db.watch.create({ data: { ...body, title: title(body.title), terms, mode, userId: reviewer } });
+  }
+  @Delete('watches/:id') async removeWatch(@Param('id') id: string) {
+    await this.db.watch.deleteMany({ where: { id, mode, userId: reviewer } });
+    return { id };
+  }
+  @Get('alerts') async alerts() {
+    const rows = await this.db.alert.findMany({
+      where: { watch: { mode, userId: reviewer } },
+      include: { watch: true, report: { include: { source: true, states: { where: { userId: reviewer } } } } },
+      orderBy: { createdAt: 'desc' }, take: 100,
+    });
+    return rows.map(row => ({ id: row.id, watchTitle: row.watch.title, report: reportView(row.report), acknowledged: row.acknowledged, createdAt: row.createdAt }));
+  }
+  @Patch('alerts/:id') async acknowledge(@Param('id') id: string) {
+    const result = await this.db.alert.updateMany({ where: { id, watch: { mode, userId: reviewer } }, data: { acknowledged: true } });
+    if (!result.count) throw new NotFoundException('اعلان پیدا نشد');
+    return { id };
+  }
+
+  @Get('saved-searches') saved() { return this.db.savedSearch.findMany({ where: { userId: reviewer }, orderBy: { title: 'asc' } }); }
+  @Post('saved-searches') saveSearch(@Body() body: SavedBody) {
+    const allowed = ['q', 'source', 'kind', 'section', 'flag', 'region', 'language', 'period', 'group'];
+    const filters = Object.fromEntries(Object.entries(body.filters).filter(([key, value]) => allowed.includes(key) && typeof value === 'string' && value.length <= 200));
+    return this.db.savedSearch.create({ data: { title: title(body.title), filters, userId: reviewer } });
+  }
+  @Delete('saved-searches/:id') async deleteSearch(@Param('id') id: string) {
+    await this.db.savedSearch.deleteMany({ where: { id, userId: reviewer } });
+    return { id };
+  }
+
+  @Get('groups') groups() { return this.db.sourceGroup.findMany({ where: { userId: reviewer }, orderBy: { title: 'asc' } }); }
+  @Post('groups') group(@Body() body: GroupBody) {
+    return this.db.sourceGroup.create({ data: { ...body, title: title(body.title), userId: reviewer } });
+  }
+  @Delete('groups/:id') async deleteGroup(@Param('id') id: string) {
+    await this.db.sourceGroup.deleteMany({ where: { id, userId: reviewer } });
+    return { id };
+  }
+
+  @Get('drafts') drafts() { return this.ai.list(); }
+  @Get('drafts/:id') draft(@Param('id') id: string) { return this.ai.get(id); }
+  @Post('drafts/generate') generate(@Body() body: GenerateBody) { return this.ai.generate(body); }
+  @Patch('drafts/:id') saveDraft(@Param('id') id: string, @Body() body: DraftBody) { return this.ai.save(id, body); }
+}

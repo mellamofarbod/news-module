@@ -1,0 +1,52 @@
+# اتاق خبر · Newsroom
+
+Persian RTL workspace for public-source monitoring, editorial investigation, and source-based drafting. News is the first operational module in the shared shell.
+
+## Run on the LAN
+
+On the host PC, install Docker with Compose and copy this project. Copy the root settings template to `.env` once. Set `NEWSROOM_BIND_IP` in that file to the host PC's LAN address, and transfer your private `apps/api/.env` separately if you want AI enabled. The backend file supplies AI settings and `NEWS_MODE`. Inside Docker the API uses the Compose database automatically.
+
+```powershell
+docker compose up -d --build --wait
+```
+
+Open `http://<host-LAN-IP>:8080/news` for the newsroom and `http://<host-LAN-IP>:8080/api/docs` for Swagger. Allow inbound TCP `8080` on the host's private network if the firewall blocks it. LAN users share the reviewer profile, so grant access only to trusted devices. Only the web port listens on the LAN. The database's loopback port supports local development.
+
+The API applies migrations on startup. PostgreSQL keeps data in the Compose volume. To carry existing reports, bookmarks, watches and drafts to another PC, restore a PostgreSQL backup into the new database before starting the app. To reload changes to `apps/api/.env`, run `docker compose up -d --force-recreate api`.
+
+## Develop locally
+
+Install Node.js 22.12 or newer and start Docker. From the workspace root in PowerShell:
+
+```powershell
+npm install
+Copy-Item apps/api/.env.example apps/api/.env
+docker compose up -d --wait db
+npm run db:generate
+npm run db:migrate
+npm run dev
+```
+
+Keep an existing private `apps/api/.env` when repeating setup. Open [the newsroom](http://127.0.0.1:5173/news) and [Swagger](http://127.0.0.1:3417/api/docs). Both development services bind to localhost. To use a different API port, set `PORT` in the backend env and `NEWSROOM_API_ORIGIN` in the shell that launches Vite.
+
+The initial collection starts with the API. The News feed exposes a manual update and displays a banner when new reports can be loaded. Open **مدیریت منابع** for individual feed status. Direct RSS, public Telegram previews, Google News and Google Trends have different coverage and may change independently. Google News records carry their publisher attribution and link. Telegram previews offer a recent public window. The collector stores available text and metadata and links back to the publisher.
+
+## AI and demo mode
+
+Fill in `AI_BASE_URL`, `AI_API_KEY`, and `AI_MODEL` in `apps/api/.env`, then restart the API. Use the provider’s OpenAI-compatible base URL, commonly ending in `/v1`. The backend uses the Responses API and supports both JSON and server-sent events. In the default `AI_API_STYLE=auto` mode, it tries Chat Completions if the Responses endpoint is unavailable. Set `AI_API_STYLE=chat` for a Chat Completions-only provider. Generation sends the selected reports to the provider. The UI shows a configuration notice until all three settings are present.
+
+For an offline walkthrough, run `npm run db:demo`, set `NEWS_MODE=demo`, and restart the API. The sample reports and trends are labeled and isolated from live collection. Return to `NEWS_MODE=live` for current reports. Both modes use one local reviewer profile.
+
+The demo photograph, [North of Tehran Skyline view](https://commons.wikimedia.org/wiki/File:North_of_Tehran_Skyline_view.jpg), is by Ninara and licensed under [CC BY-SA 3.0](https://creativecommons.org/licenses/by-sa/3.0/). Its display is cropped in the reader.
+
+## Verify
+
+```powershell
+npm run typecheck
+npm test
+npm run build
+npm run db:demo
+npm run test:e2e
+```
+
+The browser tests use installed Chrome, isolated local ports, and a test OpenAI-compatible endpoint. They exercise persisted reader actions, lineage, the world view, watch alerts, and draft generation without an external AI key.

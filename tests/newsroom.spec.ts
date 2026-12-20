@@ -1,0 +1,104 @@
+import { expect, test } from '@playwright/test';
+
+const prefix = '/api/v1/news';
+const demoReport = 'demo-report-1';
+
+test('reads and bookmarks a report, keeps state and inspects the event', async ({ page, request }) => {
+  await request.patch(prefix + '/reports/' + demoReport, { data: { read: false, bookmarked: false } });
+  await page.goto('/news?report=' + demoReport);
+  await expect(page.locator('html')).toHaveAttribute('dir', 'rtl');
+  await expect(page.getByRole('navigation', { name: 'بخش‌های اتاق خبر' }).getByRole('button')).toHaveCount(9);
+  const article = page.getByRole('tabpanel');
+  await expect(article.getByRole('heading', { name: 'بانک مرکزی بسته تازه سیاست ارزی را اعلام کرد' })).toBeVisible();
+  await page.getByRole('button', { name: 'نشان‌کردن مطلب', exact: true }).last().click();
+  await expect(page.getByRole('button', { name: 'حذف نشان مطلب', exact: true })).toBeVisible();
+  await page.reload();
+  await expect(page.getByRole('button', { name: 'حذف نشان مطلب', exact: true })).toBeVisible();
+  await page.getByRole('tab', { name: 'ریشه‌یابی' }).click();
+  await expect(page.getByText('نخستین انتشار مشاهده‌شده')).toBeVisible();
+  await page.getByRole('button', { name: 'شبکه', exact: true }).click();
+  await expect(page.getByLabel('شبکه ارتباط گزارش‌ها')).toBeVisible();
+  await page.getByRole('tab', { name: 'مقایسه', exact: true }).click();
+  await expect(page.getByLabel('گزارش اول')).toBeVisible();
+  await page.getByRole('tab', { name: 'تاریخچه' }).click();
+  await expect(page.getByText('بانک مرکزی از انتشار جزئیات سیاست ارزی خبر داد')).toBeVisible();
+  await request.patch(prefix + '/reports/' + demoReport, { data: { bookmarked: false } });
+});
+
+test('registries, world feeds and Intel remain usable at laptop width', async ({ page }) => {
+  await page.setViewportSize({ width: 1366, height: 768 });
+  await page.goto('/news?view=world');
+  await expect(page.getByRole('heading', { name: 'سرخط جهان' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'جستجوهای داغ' })).toBeVisible();
+  await expect(page.getByText('بازار ارز', { exact: true })).toBeVisible();
+  await page.getByLabel('منطقه Google Trends').selectOption('US');
+  await expect(page.getByText('Strait of Hormuz', { exact: true })).toBeVisible();
+  await page.getByRole('button', { name: 'رصد هوشمند', exact: true }).click();
+  await expect(page.getByRole('heading', { name: 'پوشش رسانه‌ای' })).toBeVisible();
+  await page.getByRole('button', { name: 'مدیریت منابع' }).click();
+  await expect(page.getByText('اکوایران', { exact: true })).toBeVisible();
+  await expect(page.getByText('باشگاه روزنامه‌نگاران ایران', { exact: true })).toBeVisible();
+});
+
+test('watches alert once and drafts work with a configured compatible endpoint', async ({ page, request }) => {
+  const pageErrors: string[] = [];
+  page.on('pageerror', error => pageErrors.push(error.message));
+  const suffix = String(Date.now());
+  const watchResponse = await request.post(prefix + '/watches', { data: { title: 'رصد آزمایشی ' + suffix, terms: [suffix], sourceIds: [] } });
+  expect(watchResponse.ok()).toBeTruthy();
+  const watch = await watchResponse.json();
+  const input = { title: 'خبر آزمایشی ' + suffix, url: 'https://example.test/news/' + suffix, text: 'ثبت یک گزارش آزمایشی برای بررسی اعلان.' };
+  const reportResponse = await request.post(prefix + '/reports', { data: input });
+  expect(reportResponse.ok()).toBeTruthy();
+  const item = await reportResponse.json();
+  const repeated = await request.post(prefix + '/reports', { data: input });
+  expect((await repeated.json()).id).toBe(item.id);
+  const alerts = await (await request.get(prefix + '/alerts')).json();
+  expect(alerts.filter((alert: { report: { id: string } }) => alert.report.id === item.id)).toHaveLength(1);
+  await request.delete(prefix + '/watches/' + watch.id);
+
+  await page.goto('/news?report=' + demoReport);
+  await page.getByRole('button', { name: 'نگارش از این خبر' }).click();
+  await expect(page.getByRole('heading', { name: 'منابع انتخاب‌شده' })).toBeVisible();
+  await page.getByRole('button', { name: 'تولید پیش‌نویس' }).click();
+  await expect(page.getByLabel('تیتر', { exact: true })).toHaveValue('پیش‌نویس تحریریه');
+  const editor = page.getByRole('textbox', { name: 'متن خبر', exact: true });
+  const generatedParagraphs = ['بر اساس گزارش منبع، تغییرات اعلام شد. [1]', 'جزئیات در گزارش آمده است. [1]'];
+  await expect(editor.locator('p')).toHaveText(generatedParagraphs);
+  await editor.fill('متن بازبینی‌شده خبر [1]');
+  await page.getByLabel('تیتر', { exact: true }).fill('تیتر بازبینی‌شده تحریریه');
+  await page.getByRole('button', { name: 'ذخیره ویرایش' }).click();
+  await expect(page.getByText('پیش‌نویس ذخیره شد')).toBeVisible();
+  await page.reload();
+  await expect(page.getByLabel('تیتر', { exact: true })).toHaveValue('تیتر بازبینی‌شده تحریریه');
+  await expect(editor).toHaveText('متن بازبینی‌شده خبر [1]');
+  await page.getByRole('button', { name: 'تولید نسخه جدید' }).click();
+  await expect(editor.locator('p')).toHaveText(generatedParagraphs);
+  expect(pageErrors).toEqual([]);
+});
+
+test('keyboard shortcuts and responsive navigation preserve access to the reader', async ({ page, request }) => {
+  const previous = await (await request.get(prefix + '/preferences')).json();
+  await request.patch(prefix + '/preferences', { data: { feedWidth: 372, navCollapsed: false } });
+  try {
+    await page.goto('/news?report=' + demoReport);
+    const separator = page.getByRole('separator', { name: 'عرض فهرست خبر' });
+    await expect(separator).toHaveAttribute('aria-valuenow', '372');
+    await separator.focus();
+    await page.keyboard.press('ArrowLeft');
+    await expect(separator).toHaveAttribute('aria-valuenow', '388');
+    await page.keyboard.press('f');
+    await expect(page.getByRole('region', { name: 'فهرست مطالب' })).toBeHidden();
+    await page.keyboard.press('Escape');
+    await expect(page.getByRole('region', { name: 'فهرست مطالب' })).toBeVisible();
+    await page.keyboard.press('/');
+    await expect(page.getByRole('textbox', { name: 'جستجو در مطالب' })).toBeFocused();
+
+    await page.setViewportSize({ width: 420, height: 820 });
+    await page.getByRole('button', { name: 'منوی میز خبر' }).click();
+    await page.getByRole('button', { name: 'نمای جهان', exact: true }).click();
+    await expect(page.getByRole('heading', { name: 'نمای جهان' })).toBeVisible();
+  } finally {
+    await request.patch(prefix + '/preferences', { data: { feedWidth: previous.feedWidth, navCollapsed: previous.navCollapsed } });
+  }
+});

@@ -1,0 +1,184 @@
+generator client {
+  provider = "prisma-client-js"
+}
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+model User {
+  id          String       @id
+  name        String
+  preferences Json
+  states      NewsState[]
+}
+model Source {
+  id        String     @id
+  name      String
+  kind      String
+  site      String
+  color     String
+  enabled   Boolean    @default(true)
+  endpoints Endpoint[]
+  reports   Report[]
+}
+model Endpoint {
+  id          String    @id
+  sourceId    String
+  source      Source    @relation(fields: [sourceId], references: [id])
+  label       String
+  url         String
+  adapter     String
+  section     String?
+  collection  String
+  enabled     Boolean   @default(true)
+  health      String    @default("PENDING")
+  lastAttempt DateTime?
+  lastSuccess DateTime?
+  error       String?
+  etag        String?
+  modified    String?
+}
+model Report {
+  id             String       @id @default(cuid())
+  mode           String
+  sourceId       String
+  source         Source       @relation(fields: [sourceId], references: [id])
+  externalId     String
+  url            String
+  title          String
+  summary        String       @default("")
+  text           String       @default("")
+  searchable     String
+  imageUrl       String?
+  media          String[]
+  publishedAt    DateTime?
+  observedAt     DateTime     @default(now())
+  sortAt         DateTime
+  sections       String[]
+  collections    String[]
+  language       String
+  access         String
+  via            String
+  firstVia       String?
+  forwardLabel   String?
+  forwardUrl     String?
+  engagementViews Int?
+  attributedUrls String[]
+  translation    String?
+  sourceBreaking Boolean      @default(false)
+  editorBreaking Boolean?
+  editorGrouped  Boolean      @default(false)
+  eventId        String?
+  event          Event?       @relation(fields: [eventId], references: [id], onDelete: SetNull)
+  states         NewsState[]
+  revisions      Revision[]
+  outgoing       Evidence[]   @relation("evidenceFrom")
+  incoming       Evidence[]   @relation("evidenceTo")
+  alerts         Alert[]
+  @@unique([mode, sourceId, externalId])
+  @@index([mode, sortAt, id])
+  @@index([mode, observedAt])
+  @@index([eventId, sortAt])
+}
+model Event {
+  id        String   @id @default(cuid())
+  mode      String
+  title     String
+  subtitle  String   @default("")
+  firstSeen DateTime @default(now())
+  updatedAt DateTime @updatedAt
+  reports   Report[]
+  @@index([mode, updatedAt])
+}
+model Evidence {
+  id          String @id @default(cuid())
+  fromId      String
+  toId        String
+  from        Report @relation("evidenceFrom", fields: [fromId], references: [id], onDelete: Cascade)
+  to          Report @relation("evidenceTo", fields: [toId], references: [id], onDelete: Cascade)
+  kind        String
+  explanation String
+  score       Float?
+  @@unique([fromId, toId, kind])
+}
+model Revision {
+  id         String   @id @default(cuid())
+  reportId   String
+  report     Report   @relation(fields: [reportId], references: [id], onDelete: Cascade)
+  observedAt DateTime @default(now())
+  title      String
+  summary    String
+  text       String
+  @@index([reportId, observedAt])
+}
+model NewsState {
+  userId     String
+  reportId   String
+  user       User     @relation(fields: [userId], references: [id])
+  report     Report   @relation(fields: [reportId], references: [id], onDelete: Cascade)
+  read       Boolean  @default(false)
+  bookmarked Boolean  @default(false)
+  @@id([userId, reportId])
+}
+model Watch {
+  id        String   @id @default(cuid())
+  userId    String
+  mode      String
+  title     String
+  terms     String[]
+  sourceIds String[]
+  createdAt DateTime @default(now())
+  alerts    Alert[]
+  @@index([userId, mode])
+}
+model Alert {
+  id           String   @id @default(cuid())
+  watchId      String
+  watch        Watch    @relation(fields: [watchId], references: [id], onDelete: Cascade)
+  reportId     String
+  report       Report   @relation(fields: [reportId], references: [id], onDelete: Cascade)
+  acknowledged Boolean  @default(false)
+  createdAt    DateTime @default(now())
+  @@unique([watchId, reportId])
+}
+model SavedSearch {
+  id      String @id @default(cuid())
+  userId  String
+  title   String
+  filters Json
+}
+model SourceGroup {
+  id        String @id @default(cuid())
+  userId    String
+  title     String
+  sourceIds String[]
+}
+model Trend {
+  id          String   @id @default(cuid())
+  mode        String
+  region      String
+  term        String
+  volume      String
+  url         String
+  related     Json
+  publishedAt DateTime
+  @@unique([mode, region, term, publishedAt])
+  @@index([mode, region, publishedAt])
+}
+model Draft {
+  id        String    @id @default(cuid())
+  mode      String
+  userId    String
+  sourceIds String[]
+  content   Json
+  updatedAt DateTime  @updatedAt
+  versions  DraftVersion[]
+  @@index([userId, mode, updatedAt])
+}
+model DraftVersion {
+  id        String   @id @default(cuid())
+  draftId   String
+  draft     Draft    @relation(fields: [draftId], references: [id], onDelete: Cascade)
+  content   Json
+  createdAt DateTime @default(now())
+}

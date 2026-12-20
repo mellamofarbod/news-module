@@ -1,0 +1,16 @@
+{
+  "name": "newsroom", "private": true, "version": "0.1.0",
+  "workspaces": ["apps/*", "packages/*"],
+  "scripts": {
+    "dev": "concurrently -k -n api,web \"npm run dev -w @newsroom/api\" \"npm run dev -w @newsroom/web\"",
+    "build": "npm run build -w @newsroom/api && npm run build -w @newsroom/web",
+    "typecheck": "npm run typecheck --workspaces --if-present",
+    "db:generate": "npm run db:generate -w @newsroom/api",
+    "db:migrate": "npm run db:migrate -w @newsroom/api",
+    "db:demo": "npm run db:demo -w @newsroom/api",
+    "test": "npm run test -w @newsroom/api",
+    "test:e2e": "playwright test"
+  },
+  "devDependencies": { "@playwright/test": "^1.58.0", "concurrently": "^9.2.1", "typescript": "~5.9.3" },
+  "engines": { "node": ">=22.12" }
+}
