@@ -32,7 +32,7 @@ type WorkspaceState = {
 
 export const useWorkspace = create<WorkspaceState>()(persist(set => ({
   preferences: { density: 'comfortable', feedWidth: 372, navCollapsed: false,
-    imageModel: 'flare', imageStyle: 'editorial', imageRatio: 'wide' },
+    imageModel: 'sunburst', imageStyle: 'photo', imageQuality: 'high', autoReference: true, liveImageSearch: true, imageRatio: 'wide' },
   update: value => set(state => ({ preferences: { ...state.preferences, ...value } })),
   setReading: reading => set({ reading }),
   compose: (ids, draft, preview) => set(state => {

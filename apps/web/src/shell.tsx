@@ -135,8 +135,8 @@ export function Newsroom({ module, search, go }: { module: string; search: Works
   useEffect(() => {
     if (!loadedPreference.current && preferenceQuery.data) {
       loadedPreference.current = true;
-      const { density, feedWidth, navCollapsed, imageModel, imageStyle, imageRatio } = preferenceQuery.data;
-      update({ density, feedWidth, navCollapsed, imageModel, imageStyle, imageRatio });
+      const { density, feedWidth, navCollapsed, imageModel, imageStyle, imageRatio, imageQuality, autoReference, liveImageSearch } = preferenceQuery.data;
+      update({ density, feedWidth, navCollapsed, imageModel, imageStyle, imageRatio, imageQuality, autoReference, liveImageSearch });
     }
   }, [preferenceQuery.data, update]);
   const changePreferences = (patch: Partial<typeof preferences>) => { update(patch); savePreferences.mutate(patch); };

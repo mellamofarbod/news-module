@@ -162,9 +162,14 @@ function SourceSettings({ settings, sources, onNews, changePreferences }: { sett
         <label>مدل تصویر<Select value={display.imageModel} onChange={event => changePreferences?.({ imageModel: event.target.value as Preferences['imageModel'] })}>
           <option value="flare">Astra + Flare</option><option value="sunburst">Astra + Sunburst</option></Select></label>
         <label>سبک تصویر<Select value={display.imageStyle} onChange={event => changePreferences?.({ imageStyle: event.target.value as Preferences['imageStyle'] })}>
-          <option value="editorial">تصویرسازی خبری</option><option value="conceptual">تصویرسازی مفهومی</option></Select></label>
+          <option value="photo">عکس خبری واقع‌گرا</option><option value="editorial">تصویرسازی خبری</option><option value="conceptual">تصویرسازی مفهومی</option></Select></label>
+        <label>کیفیت تصویر<Select value={display.imageQuality} onChange={event => changePreferences?.({ imageQuality: event.target.value as Preferences['imageQuality'] })}>
+          <option value="high">بالا</option><option value="medium">متوسط</option></Select></label>
         <label>نسبت نمایش<Select value={display.imageRatio} onChange={event => changePreferences?.({ imageRatio: event.target.value as Preferences['imageRatio'] })}>
           <option value="wide">عریض (۱۶:۹)</option><option value="square">مربع (۱:۱)</option></Select></label>
+        <label className="check"><input type="checkbox" checked={display.autoReference} onChange={e => changePreferences?.({ autoReference: e.target.checked })} />انتخاب خودکار عکس مرجع</label>
+        <label className="check"><input type="checkbox" checked={display.liveImageSearch} onChange={e => changePreferences?.({ liveImageSearch: e.target.checked })} />جست‌وجوی زنده برای عکس مرتبط</label>
+        <p className="muted">اگر عکس مناسبی در گزارش‌ها نباشد، جست‌وجوی زنده از کلیدواژه‌های تیتر عمومی استفاده می‌کند. عکس انتخاب‌شده همراه شرح تصویر به ارائه‌دهنده ارسال می‌شود.</p>
         <p className="muted">مدل جایگزین: <bdi>{display.imageModel === 'sunburst' ? 'Astra + Flare' : 'Astra + Sunburst'}</bdi> · برش تصویر فقط برای نمایش است و فایل اصلی را تغییر نمی‌دهد.</p>
       </div>
     </Card>}

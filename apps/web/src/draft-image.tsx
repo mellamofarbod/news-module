@@ -1,8 +1,9 @@
 import { useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { Download, ImagePlus, Image as ImageIcon, LoaderCircle, RefreshCw, Trash2 } from 'lucide-react';
-import type { Draft, DraftText, LeadImage } from '@newsroom/shared';
+import type { Draft, DraftText, LeadImage, ImageOptions } from '@newsroom/shared';
 import { api, prefix, useNewsMutation } from './api';
+import { PhotoControls, usePhotoOptions } from './photo-controls';
 import { Button, IconButton, Modal, number, useWorkspace } from './core';
 
 type Metadata = { revision: string; caption: string; alt: string };
@@ -37,12 +38,13 @@ function Picture({ image }: { image: ImageState }) {
   </>;
 }
 
-export function ImageEditor({ image, configured }: { image: ImageState; configured: boolean }) {
+export function ImageEditor({ image, configured, sourceIds }: { sourceIds: string[]; image: ImageState; configured: boolean }) {
   const { data, path, metadata, setEdits, query } = image;
   const [showPrompt, setShowPrompt] = useState(false);
   const [prompt, setPrompt] = useState('');
   const [confirm, setConfirm] = useState(false);
-  const generate = useNewsMutation<LeadImage, { prompt?: string }>(path);
+  const photos = usePhotoOptions(sourceIds, showPrompt);
+  const generate = useNewsMutation<LeadImage, ImageOptions & { prompt?: string }>(path);
   const remove = useNewsMutation<LeadImage, undefined>(path, 'DELETE');
   const busy = data?.status === 'pending' || generate.isPending || remove.isPending;
   const error = generate.error ?? remove.error ?? query.error;
@@ -58,6 +60,7 @@ export function ImageEditor({ image, configured }: { image: ImageState; configur
       {data && data.status !== 'empty' && <IconButton label="حذف تصویر" disabled={remove.isPending} onClick={() => setConfirm(true)}><Trash2 size={15} /></IconButton>}
     </div>
     <Picture image={image} />
+    {data?.provenance?.method === 'fallback' && <small className="muted">عکس مرجع در دسترس نبود. تصویر فقط با شرح متنی ساخته شد.</small>}
     {data?.error && <p className="error-text" role="alert">{data.error}</p>}
     {error && !showPrompt && <p className="error-text">{error.message}</p>}
     {query.isError && <Button onClick={() => void query.refetch()}>بررسی وضعیت تصویر</Button>}
@@ -69,13 +72,14 @@ export function ImageEditor({ image, configured }: { image: ImageState; configur
     </div>}
     <Modal title={metadata ? 'تولید دوباره تصویر' : 'تولید تصویر اصلی'} open={showPrompt} onOpenChange={setShowPrompt}>
       <div className="form-stack">
+        <PhotoControls state={photos} />
         <label>شرح تصویر به انگلیسی<textarea dir="ltr" value={prompt} rows={5} maxLength={2000}
           onChange={event => setPrompt(event.target.value)} /></label>
         <p className="muted">اگر این کادر خالی باشد، شرح تصویر از آخرین متن ذخیره‌شده ساخته می‌شود.</p>
         {metadata && <p>با آماده شدن تصویر تازه، تصویر قبلی و توضیحاتش جایگزین می‌شوند.</p>}
         {generate.error && <p className="error-text">{generate.error.message}</p>}
         <div className="dialog-actions"><Button onClick={() => setShowPrompt(false)}>انصراف</Button>
-          <Button variant="primary" disabled={busy} onClick={() => generate.mutate({ prompt: prompt.trim() || undefined },
+          <Button variant="primary" disabled={busy || photos.upload.isPending} onClick={() => generate.mutate({ ...photos.options, prompt: prompt.trim() || undefined },
             { onSuccess: () => setShowPrompt(false) })}>شروع تولید</Button></div>
       </div>
     </Modal>
@@ -89,7 +93,14 @@ export function ImageEditor({ image, configured }: { image: ImageState; configur
   </section>;
 }
 
-export function ArticlePreview({ value, draft, image }: { value: DraftText; draft: Pick<Draft, 'sources'>; image: ImageState }) {
+export function cleanPublication(value: DraftText) {
+  if (value.writingMode !== 'attributed') return value;
+  const clean = (text: string) => text.replace(/[ \t]*\[[\d۰-۹٠-٩ ,،–-]+\]/g, '').trim();
+  return { ...value, headline: clean(value.headline), lead: clean(value.lead), body: clean(value.body), citations: [] };
+}
+
+export function ArticlePreview({ value: raw, draft, image }: { value: DraftText; draft: Pick<Draft, 'sources'>; image: ImageState }) {
+  const value = cleanPublication(raw);
   return <article className="article-preview" dir="rtl">
     <h1 dir="auto">{value.headline}</h1>
     {(image.src || image.data?.status === 'pending') && <figure>

@@ -6,8 +6,8 @@ export const prefix = '/api/v1/news';
 export async function api<T>(path: string, options?: { method?: string; body?: unknown; signal?: AbortSignal }): Promise<T> {
   const response = await fetch(prefix + path, {
     method: options?.method ?? 'GET', signal: options?.signal,
-    headers: options?.body === undefined ? undefined : { 'Content-Type': 'application/json' },
-    body: options?.body === undefined ? undefined : JSON.stringify(options.body),
+    headers: options?.body instanceof FormData || options?.body === undefined ? undefined : { 'Content-Type': 'application/json' },
+    body: options?.body instanceof FormData ? options.body : options?.body === undefined ? undefined : JSON.stringify(options.body),
   });
   if (!response.ok) {
     const payload = await response.json().catch(() => null);

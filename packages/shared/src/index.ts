@@ -76,9 +76,32 @@ export interface Watch { id: string; title: string; terms: string[]; sourceIds: 
 export interface Alert { id: string; watchTitle: string; report: Report; acknowledged: boolean; createdAt: string }
 export interface SavedSearch { id: string; title: string; filters: FeedFilters }
 export interface SourceGroup { id: string; title: string; sourceIds: string[] }
+export type WritingMode = 'standard' | 'quick' | 'detailed' | 'attributed';
+export interface PhotoReference {
+  id: string;
+  origin: 'selected' | 'related' | 'search' | 'upload';
+  publisher: string;
+  url: string | null;
+  imageUrl: string | null;
+  thumbnail: string;
+}
+export interface ImageOptions {
+  imageModel?: ImagePreferences['imageModel'];
+  referenceId?: string; // auto, none or a temporary server-issued ID
+}
+export interface ImageProvenance {
+  reference: Omit<PhotoReference, 'thumbnail' | 'id'> | null;
+  method: 'reference' | 'text' | 'fallback';
+  style: ImagePreferences['imageStyle'];
+  quality: ImagePreferences['imageQuality'];
+  prompt: string;
+}
 export interface ImagePreferences {
   imageModel: 'flare' | 'sunburst';
-  imageStyle: 'editorial' | 'conceptual';
+  imageQuality: 'medium' | 'high';
+  autoReference: boolean;
+  liveImageSearch: boolean;
+  imageStyle: 'photo' | 'editorial' | 'conceptual';
   imageRatio: 'wide' | 'square';
 }
 export interface Preferences extends ImagePreferences { density: 'comfortable' | 'compact'; feedWidth: number; navCollapsed: boolean }
@@ -86,6 +109,7 @@ export interface LeadImage {
   status: 'empty' | 'pending' | 'ready' | 'failed';
   revision: string | null;
   model: ImagePreferences['imageModel'] | null;
+  provenance?: ImageProvenance | null;
   prompt: string;
   caption: string;
   alt: string;
@@ -96,7 +120,7 @@ export interface ReportPage { items: Report[]; next: string | null; total: numbe
 export interface Status { mode: NewsMode; aiConfigured: boolean; running: boolean; intervalMinutes: number; counts: { news: number; unread: number; breaking: number; bookmarks: number; alerts: number }; lastSuccess: string | null }
 export interface IntelRow { id: string; title: string; current: number; previous: number; sources: number; duplicates: number; history: number[] }
 export interface Intel { trending: IntelRow[]; covered: IntelRow[]; emerging: IntelRow[]; breaking: Report[]; history: { label: string; count: number }[] }
-export interface DraftText { headline: string; lead: string; body: string; citations: number[] }
+export interface DraftText { writingMode?: WritingMode; headline: string; lead: string; body: string; citations: number[] }
 export interface Draft extends DraftText { id: string; sources: Report[]; versions: { id: string; createdAt: string; content: DraftText }[]; updatedAt: string }
 export interface Suggestion { report: Report; reason: string }
 export interface ArchiveEntry extends DraftText {

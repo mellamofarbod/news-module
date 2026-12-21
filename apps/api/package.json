@@ -24,8 +24,10 @@
     "class-validator": "^0.14.3",
     "dotenv": "^17.2.3",
     "fast-xml-parser": "^5.7.0",
+    "ipaddr.js": "^2.2.0",
     "reflect-metadata": "^0.2.2",
     "rxjs": "^7.8.2",
+    "sharp": "^0.34.5",
     "undici": "^7.20.0"
   },
   "devDependencies": {

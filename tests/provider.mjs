@@ -9,6 +9,15 @@ createServer(async (request, response) => {
   let body = '';
   for await (const chunk of request) body += chunk;
   const input = JSON.parse(body);
+  if (input.tools && Array.isArray(input.input)) {
+    const [text, photo] = input.input[0].content;
+    if (text.type !== 'input_text' || photo.type !== 'input_image' || !photo.image_url.startsWith('data:image/jpeg;base64,')) {
+      response.writeHead(400).end();
+      return;
+    }
+    if (text.text === 'reject-reference') { response.writeHead(415).end(); return; }
+    input.input = text.text;
+  }
   if (input.stream !== false || typeof input.instructions !== 'string' || typeof input.input !== 'string') {
     response.writeHead(400).end();
     return;
@@ -16,7 +25,7 @@ createServer(async (request, response) => {
   if (input.tools) {
     const tool = input.tools[0];
     if (input.model !== 'gpt-6.3-astra' || input.tool_choice !== 'required' || tool.type !== 'image_generation'
-      || tool.output_format !== 'png' || !['gpt-image-2.5-flare', 'gpt-image-2.5-sunburst'].includes(tool.model)) {
+      || !['medium', 'high'].includes(tool.quality) || tool.output_format !== 'png' || !['gpt-image-2.5-flare', 'gpt-image-2.5-sunburst'].includes(tool.model)) {
       response.writeHead(400).end();
       return;
     }
@@ -33,6 +42,10 @@ createServer(async (request, response) => {
     return;
   }
   const source = JSON.parse(input.input);
+  if (source.reports && (source.writingMode === 'attributed') !== input.instructions.includes('Retell')) {
+    response.writeHead(400).end();
+    return;
+  }
   const content = input.instructions.includes('visual brief') ? 'An editorial still life illustrating the economy.' : source.headline
     ? 'ایران سیاست‌های ارزی تازه را اعلام کرد'
     : JSON.stringify({

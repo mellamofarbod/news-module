@@ -30,6 +30,7 @@ COPY --from=api-build /app/node_modules ./node_modules
 COPY --from=api-build /app/apps/api/package.json apps/api/
 COPY --from=api-build /app/apps/api/dist apps/api/dist
 COPY --from=api-build /app/apps/api/prisma apps/api/prisma
+COPY apps/web/public/demo-tehran.jpg apps/web/public/demo-tehran.jpg
 WORKDIR /app/apps/api
 USER node
 EXPOSE 3417

@@ -1,17 +1,27 @@
 import { useInfiniteQuery } from '@tanstack/react-query';
 import { lazy, Suspense, useEffect, useState } from 'react';
 import { Check, ChevronDown, Copy, Download, Eye, FilePenLine, History, Image, Minus, Plus, Search, Sparkles, Trash2, X } from 'lucide-react';
-import type { ArchiveEntry, ArchivePage, Draft, DraftText, Report, ReportPage, Suggestion } from '@newsroom/shared';
+import type { ArchiveEntry, ArchivePage, Draft, DraftText, Report, ReportPage, Suggestion, WritingMode, ImageOptions } from '@newsroom/shared';
 import { api, prefix, useNewsMutation, useNewsQuery, useStatus, withQuery } from './api';
 import { Button, datetime, downloadText, Empty, Failure, IconButton, Modal, number, Select, useWorkspace, Waiting, type Composition } from './core';
-import { ArticlePreview, ImageEditor, useDraftImage, type DraftEdit } from './draft-image';
+import { PhotoControls, usePhotoOptions } from './photo-controls';
+import { ArticlePreview, cleanPublication, ImageEditor, useDraftImage, type DraftEdit } from './draft-image';
 import { clipboard } from './reader';
 import { SourceMark, sourceName } from './source-navigation';
 
 const DraftEditor = lazy(() => import('./draft-editor'));
 const blank: DraftText = { headline: '', lead: '', body: '', citations: [] };
-const textOf = (value: DraftText, sources: Report[]) =>
-  [value.headline, value.lead, value.body, ...value.citations.flatMap(i => sources[i - 1] ? ['[' + i + '] ' + sources[i - 1].url] : [])].join('\n\n');
+const modes: Record<WritingMode, string> = { standard: 'استاندارد', quick: 'سریع', detailed: 'تفصیلی', attributed: 'به نقل از' };
+const hints: Record<WritingMode, string> = {
+  standard: 'خبر متعادل با مهم‌ترین نکته در لید',
+  quick: 'یک لید کوتاه و یک بند برای اصل خبر',
+  detailed: 'شرح کامل‌تر جزئیات و زمینه بر اساس منابع',
+  attributed: 'نام منابع یک‌بار در ابتدای لید می‌آید. روایت با بیان تازه و بدون شماره ارجاع است.',
+};
+const textOf = (value: DraftText, sources: Report[]) => {
+  const published = cleanPublication(value);
+  return [published.headline, published.lead, published.body, ...published.citations.flatMap(i => sources[i - 1] ? ['[' + i + '] ' + sources[i - 1].url] : [])].join('\n\n');
+};
 
 export function Archive() {
   const [query, setQuery] = useState('');
@@ -68,6 +78,9 @@ export default function NewsMaker({ session, visible, sync }: { session: Composi
   const [length, setLength] = useState('medium');
   const [instructions, setInstructions] = useState('');
   const [generateImage, setGenerateImage] = useState(false);
+  const [writingMode, setMode] = useState<WritingMode>('standard');
+  const [excerpts, setExcerpts] = useState<Record<string, string>>({});
+  const photos = usePhotoOptions(ids, generateImage);
   const [history, setHistory] = useState(false);
   const [preview, setPreview] = useState(Boolean(session.preview));
   const [confirm, setConfirm] = useState<'close' | 'replace'>();
@@ -82,8 +95,7 @@ export default function NewsMaker({ session, visible, sync }: { session: Composi
   const suggestions = useNewsQuery<Suggestion[]>('/suggestions?ids=' + ids.join(','), 'suggest/' + ids.join(','), ids.length > 0 && ids.length < 12);
   const sources = ids.length ? picked.data ?? [] : [];
   const ready = ids.length === sources.length;
-  const insufficient = !sources.some(r => r.access !== 'HEADLINE');
-  const generation = useNewsMutation<Draft, { sourceIds: string[]; tone: string; length: string; instructions: string; draftId?: string; generateImage: boolean }>('/drafts/generate');
+  const generation = useNewsMutation<Draft, ImageOptions & { writingMode: WritingMode; excerpts: { id: string; text: string }[]; sourceIds: string[]; tone: string; length: string; instructions: string; draftId?: string; generateImage: boolean }>('/drafts/generate');
   const save = useNewsMutation<Draft, DraftEdit & { sourceIds: string[] }>(id ? '/drafts/' + id : '/drafts', id ? 'PATCH' : 'POST');
   const busy = save.isPending || generation.isPending;
   const dirty = (['headline', 'lead', 'body'] as const).some(k => value[k] !== (saved ?? blank)[k])
@@ -92,7 +104,8 @@ export default function NewsMaker({ session, visible, sync }: { session: Composi
   const shown = visible && !session.minimized;
   function loadDraft(draft: Draft) {
     setSaved(draft);
-    setValue({ headline: draft.headline, lead: draft.lead, body: draft.body, citations: draft.citations });
+    setMode(draft.writingMode ?? 'standard');
+    setValue({ writingMode: draft.writingMode, headline: draft.headline, lead: draft.lead, body: draft.body, citations: draft.citations });
     setIds(draft.sources.map(r => r.id));
   }
   useEffect(() => { if (initial.data && !saved) loadDraft(initial.data); }, [initial.data, saved]);
@@ -126,7 +139,9 @@ export default function NewsMaker({ session, visible, sync }: { session: Composi
   }
   function generate() {
     setMessage(''); setConfirm(undefined);
-    generation.mutate({ sourceIds: ids, tone, length, instructions, draftId: id, generateImage }, { onSuccess: complete });
+    generation.mutate({ sourceIds: ids, tone, length, instructions, draftId: id, writingMode, generateImage,
+      excerpts: ids.filter(id => excerpts[id]?.trim()).map(id => ({ id, text: excerpts[id] })),
+      ...(generateImage ? photos.options : {}) }, { onSuccess: complete });
   }
   function close() { closeMaker(); sync(undefined); }
   const citations = value.citations.length ? value.citations : ids.map((_, i) => i + 1);
@@ -155,17 +170,24 @@ export default function NewsMaker({ session, visible, sync }: { session: Composi
               {r && <SourceMark source={r.source} size="small" />}
               <div><small>[{number(index + 1)}] {r && sourceName(r.source)} {r?.access === 'HEADLINE' && '· فقط تیتر'}</small>
                 <a href={r?.url} dir="auto" target="_blank" rel="noreferrer">{r?.title ?? (picked.isPending ? 'در حال دریافت…' : 'منبع در دسترس نیست')}</a>
+                {r?.access === 'HEADLINE' && <details className="source-excerpt"><summary>افزودن متن منبع</summary>
+                  <textarea className="pasted-source" rows={4} maxLength={6000} dir="auto" value={excerpts[sourceId] ?? ''}
+                    aria-label={'متن منبع ' + number(index + 1)} onChange={e => setExcerpts({ ...excerpts, [sourceId]: e.target.value })}
+                    placeholder="اگر متن را وارد نکنید، خلاصه عمومی را از پیوند خبر می‌خوانیم." /></details>}
                 {(r?.text || r?.summary) && <details className="source-excerpt"><summary>خواندن منبع</summary><p dir="auto">{r.text || r.summary}</p></details>}
               </div>
               <IconButton disabled={busy} label="حذف از منابع" onClick={() => changeSources(ids.filter(v => v !== sourceId))}><X size={14} /></IconButton>
             </div>;
           })}
           {ids.length >= 12 && <p className="muted">سقف انتخاب ۱۲ منبع است.</p>}
-          {Boolean(suggestions.data?.length) && <details open className="suggestions"><summary>پوشش مرتبط · منابع پیشنهادی</summary>
-            {suggestions.data?.map(({ report, reason }) => <button key={report.id} disabled={busy} onClick={() => changeSources([...ids, report.id])}>
-              <span><small>{sourceName(report.source)} · {reason}</small><b dir="auto">{report.title}</b></span><Plus size={15} /></button>)}
-          </details>}
-          <div className="maker-ai">
+          <div className="maker-ai" inert={busy}>
+            <strong>شیوه نگارش</strong>
+            <div className="writing-modes" role="group" aria-label="شیوه نگارش">
+              {(Object.keys(modes) as WritingMode[]).map(key =>
+                <button type="button" key={key} aria-pressed={writingMode === key} disabled={busy}
+                  onClick={() => setMode(key)}>{modes[key]}</button>)}
+            </div>
+            <small>{hints[writingMode]}</small>
             <details><summary>تنظیمات تولید<ChevronDown size={15} /></summary><div className="settings-content">
           <label>لحن<Select value={tone} onChange={event => setTone(event.target.value)}><option value="neutral">خبری و بی‌طرف</option><option value="formal">رسمی</option><option value="plain">ساده و روشن</option></Select></label>
           <label>طول خبر<Select value={length} onChange={event => setLength(event.target.value)}><option value="short">کوتاه</option><option value="medium">متوسط</option><option value="long">مفصل</option></Select></label>
@@ -173,16 +195,21 @@ export default function NewsMaker({ session, visible, sync }: { session: Composi
             </div></details>
           <label className="check image-option"><input type="checkbox" checked={generateImage} disabled={generation.isPending}
             onChange={event => setGenerateImage(event.target.checked)} /><Image size={16} />تولید تصویر اصلی</label>
+          {generateImage && <PhotoControls state={photos} />}
           {!configured && <p className="muted">اتصال هوش مصنوعی فعال نیست. می‌توانید دستی بنویسید.</p>}
-          {configured && insufficient && <p className="muted">برای تولید، یک منبع دارای متن یا خلاصه انتخاب کنید.</p>}
-          <Button variant="primary" disabled={!configured || !ready || insufficient || busy}
+          {configured && !ids.length && <p className="muted">برای تولید، یک منبع دارای متن یا خلاصه انتخاب کنید.</p>}
+          <Button variant="primary" disabled={!configured || !ready || !ids.length || busy || (generateImage && photos.upload.isPending)}
             onClick={() => dirty && (value.headline || value.body) ? setConfirm('replace') : generate()}>
             <Sparkles size={16} />{generation.isPending ? 'در حال تولید…' : 'تولید با هوش مصنوعی'}</Button>
           </div>
+          {Boolean(suggestions.data?.length) && <details open className="suggestions"><summary>پوشش مرتبط · منابع پیشنهادی</summary>
+            {suggestions.data?.map(({ report, reason }) => <button key={report.id} disabled={busy} onClick={() => changeSources([...ids, report.id])}>
+              <span><small>{sourceName(report.source)} · {reason}</small><b dir="auto">{report.title}</b></span><Plus size={15} /></button>)}
+          </details>}
         </aside>
         <fieldset className="draft-output maker-writing" disabled={busy} inert={busy}>
           <label>تیتر<input value={value.headline} maxLength={400} onChange={event => setValue({ ...value, headline: event.target.value })} /></label>
-            {id && <ImageEditor key={id} image={image} configured={Boolean(status.data?.aiConfigured)} />}
+            {id && <ImageEditor sourceIds={saved?.sources.map(s => s.id) ?? []} key={id} image={image} configured={Boolean(status.data?.aiConfigured)} />}
             <label>لید<textarea rows={3} value={value.lead} maxLength={4000} onChange={event => setValue({ ...value, lead: event.target.value })} /></label>
             <label>متن خبر</label><Suspense fallback={<Waiting compact />}><DraftEditor body={value.body} change={body => setValue(previous => ({ ...(previous ?? value), body }))} /></Suspense>
           {sources.length > 0 && <div className="draft-citations"><b>ارجاع‌های منبع</b>{citations.map(i => {
@@ -224,7 +251,7 @@ export default function NewsMaker({ session, visible, sync }: { session: Composi
       </div>
     </Modal>
     <Modal open={shown && history} onOpenChange={setHistory} title="تاریخچه نسخه‌ها">
-      <div className="modal-list">{saved?.versions.map((version, index) => <details key={version.id}><summary>{number(saved.versions.length - index)} · {datetime(version.createdAt)} · {version.content.headline}</summary>
+      <div className="modal-list">{saved?.versions.map((version, index) => <details key={version.id}><summary>{number(saved.versions.length - index)} · {datetime(version.createdAt)} · {modes[version.content.writingMode ?? 'standard']} · {version.content.headline}</summary>
         <p dir="auto">{version.content.lead}</p><p dir="auto">{version.content.body}</p></details>)}</div>
     </Modal>
   </>;

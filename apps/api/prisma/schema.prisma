@@ -186,6 +186,7 @@ model DraftImage {
   prompt    String   @default("")
   revision  String?
   model     String?
+  provenance Json?
   png       Bytes?
   caption   String   @default("")
   alt       String   @default("")

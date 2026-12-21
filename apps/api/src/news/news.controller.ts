@@ -1,10 +1,11 @@
-import { BadRequestException, Body, Controller, Delete, Get, NotFoundException, Param, Patch, Post, Query } from '@nestjs/common';
-import { ApiOkResponse, ApiProduces, ApiProperty, ApiPropertyOptional, ApiTags } from '@nestjs/swagger';
-import { ValidateNested } from 'class-validator';
+import { BadRequestException, Body, Controller, Delete, Get, NotFoundException, Param, Patch, Post, Query, UploadedFile, UseInterceptors } from '@nestjs/common';
+import { FileInterceptor } from '@nestjs/platform-express';
+import { PhotoReferences } from './photo-references';
+import { ApiBody, ApiConsumes, ApiOkResponse, ApiProduces, ApiProperty, ApiPropertyOptional, ApiTags } from '@nestjs/swagger';
 import { DraftImages } from './draft-images';
 import { Type } from 'class-transformer';
-import { ArrayMaxSize, ArrayMinSize, IsArray, IsBoolean, IsDateString, IsIn, IsInt, IsObject, IsOptional, IsString, Max, MaxLength, Min, MinLength } from 'class-validator';
-import type { FeedFilters, SourceKind } from '../../../../packages/shared/src';
+import { ValidateNested, ArrayMaxSize, ArrayMinSize, IsArray, IsBoolean, IsDateString, IsIn, IsInt, IsObject, IsOptional, IsString, Max, MaxLength, Min, MinLength } from 'class-validator';
+import type { FeedFilters, ImageOptions, SourceKind, WritingMode } from '../../../../packages/shared/src';
 import { NewsAI } from './ai';
 import { Collection } from './collection';
 import { Database, mode, reviewer } from './database';
@@ -33,8 +34,11 @@ class StateBody {
 }
 class EnabledBody { @ApiProperty() @IsBoolean() enabled!: boolean; }
 class PreferencesBody {
+  @ApiPropertyOptional({ enum: ['medium', 'high'] }) @IsOptional() @IsIn(['medium', 'high']) imageQuality?: string;
+  @ApiPropertyOptional() @IsOptional() @IsBoolean() autoReference?: boolean;
+  @ApiPropertyOptional() @IsOptional() @IsBoolean() liveImageSearch?: boolean;
   @ApiPropertyOptional({ enum: ['flare', 'sunburst'] }) @IsOptional() @IsIn(['flare', 'sunburst']) imageModel?: string;
-  @ApiPropertyOptional({ enum: ['editorial', 'conceptual'] }) @IsOptional() @IsIn(['editorial', 'conceptual']) imageStyle?: string;
+  @ApiPropertyOptional({ enum: ['photo', 'editorial', 'conceptual'] }) @IsOptional() @IsIn(['photo', 'editorial', 'conceptual']) imageStyle?: string;
   @ApiPropertyOptional({ enum: ['wide', 'square'] }) @IsOptional() @IsIn(['wide', 'square']) imageRatio?: string;
   @ApiPropertyOptional({ enum: ['comfortable', 'compact'] }) @IsOptional() @IsIn(['comfortable', 'compact']) density?: string;
   @ApiPropertyOptional() @IsOptional() @IsInt() @Min(300) @Max(520) feedWidth?: number;
@@ -70,7 +74,18 @@ class TrendsQuery {
   @ApiPropertyOptional({ enum: ['IR', 'US', 'GB', 'AE'] }) @IsOptional() @IsIn(['IR', 'US', 'GB', 'AE']) region = 'IR';
   @ApiPropertyOptional({ enum: ['true', 'false'] }) @IsOptional() @IsIn(['true', 'false']) iran = 'false';
 }
-class GenerateBody {
+const writingModes = ['standard', 'quick', 'detailed', 'attributed'] as const;
+class ImageChoice implements ImageOptions {
+  @ApiPropertyOptional({ enum: ['flare', 'sunburst'] }) @IsOptional() @IsIn(['flare', 'sunburst']) imageModel?: ImageOptions['imageModel'];
+  @ApiPropertyOptional({ description: 'auto, none or a temporary reference ID' }) @IsOptional() @IsString() @MaxLength(64) referenceId?: string;
+}
+class Excerpt {
+  @ApiProperty() @IsString() @MaxLength(160) id!: string;
+  @ApiProperty() @IsString() @MaxLength(6000) text!: string;
+}
+class GenerateBody extends ImageChoice {
+  @ApiPropertyOptional({ enum: writingModes }) @IsOptional() @IsIn(writingModes) writingMode?: WritingMode;
+  @ApiPropertyOptional({ type: [Excerpt] }) @IsOptional() @IsArray() @ArrayMaxSize(12) @ValidateNested({ each: true }) @Type(() => Excerpt) excerpts?: Excerpt[];
   @ApiPropertyOptional({ default: false }) @IsOptional() @IsBoolean() generateImage?: boolean;
   @ApiProperty({ type: [String] }) @IsArray() @ArrayMinSize(1) @ArrayMaxSize(12) @IsString({ each: true }) sourceIds!: string[];
   @ApiProperty({ enum: ['neutral', 'formal', 'plain'] }) @IsIn(['neutral', 'formal', 'plain']) tone!: string;
@@ -78,7 +93,7 @@ class GenerateBody {
   @ApiPropertyOptional() @IsOptional() @IsString() @MaxLength(2_000) instructions?: string;
   @ApiPropertyOptional() @IsOptional() @IsString() draftId?: string;
 }
-class ImageRequest {
+class ImageRequest extends ImageChoice {
   @ApiPropertyOptional() @IsOptional() @IsString() @MaxLength(2000) prompt?: string;
 }
 class ImageMetadata {
@@ -91,6 +106,7 @@ class ArchiveQuery {
   @ApiPropertyOptional() @IsOptional() @IsString() @MaxLength(160) cursor?: string;
 }
 class DraftBody {
+  @ApiPropertyOptional({ enum: writingModes }) @IsOptional() @IsIn(writingModes) writingMode?: WritingMode;
   @ApiPropertyOptional({ type: [String] }) @IsOptional() @IsArray() @ArrayMaxSize(12) @IsString({ each: true }) sourceIds?: string[];
   @ApiPropertyOptional({ type: ImageMetadata }) @IsOptional() @IsObject() @ValidateNested() @Type(() => ImageMetadata) image?: ImageMetadata;
   @ApiProperty() @IsString() @MinLength(1) @MaxLength(400) headline!: string;
@@ -109,7 +125,7 @@ const title = (value: string) => {
 export class NewsController {
   constructor(
     private readonly news: NewsService, private readonly db: Database,
-    private readonly collector: Collection, private readonly ai: NewsAI, private readonly images: DraftImages,
+    private readonly collector: Collection, private readonly ai: NewsAI, private readonly images: DraftImages, private readonly photos: PhotoReferences,
   ) {}
 
   @Get('status') status() { return this.news.status(this.ai.configured); }
@@ -187,13 +203,21 @@ export class NewsController {
     return { id };
   }
 
+  @Get('photo-references') references(@Query('ids') ids: string) {
+    return this.photos.discover(typeof ids === 'string' ? ids.slice(0, 2100).split(',').filter(Boolean).slice(0, 12) : []);
+  }
+  @Post('photo-references') @ApiConsumes('multipart/form-data')
+  @ApiBody({ schema: { type: 'object', required: ['file'], properties: { file: { type: 'string', format: 'binary' } } } })
+  @UseInterceptors(FileInterceptor('file', { limits: { fileSize: 8_388_608, files: 1, fields: 0 } }))
+  upload(@UploadedFile() file?: { buffer: Buffer }) { return this.photos.upload(file?.buffer); }
+
   @Get('archive') archive(@Query() query: ArchiveQuery) { return this.ai.archive(query.q, query.cursor); }
   @Post('drafts') createDraft(@Body() body: DraftBody) { return this.ai.save(undefined, body); }
   @Delete('drafts/:id') removeDraft(@Param('id') id: string) { return this.ai.remove(id); }
   @Get('drafts') drafts() { return this.ai.list(); }
   @Get('drafts/:id/image') draftImage(@Param('id') id: string) { return this.images.status(id); }
   @Post('drafts/:id/image') renderImage(@Param('id') id: string, @Body() body: ImageRequest) {
-    return this.images.start(id, body.prompt);
+    return this.images.start(id, body.prompt, body);
   }
   @Delete('drafts/:id/image') removeImage(@Param('id') id: string) { return this.images.remove(id); }
   @Get('drafts/:id/image/:revision') @ApiProduces('image/png') @ApiOkResponse({ schema: { type: 'string', format: 'binary' } })
