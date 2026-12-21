@@ -4,7 +4,10 @@ import type { NewsMode } from '../../../../packages/shared/src';
 import { defaultKeywords, endpoints, sources } from './catalog';
 
 export const reviewer = 'reviewer';
-export const defaultPreferences = { density: 'comfortable', feedWidth: 372, navCollapsed: false };
+export const defaultPreferences = {
+  density: 'comfortable', feedWidth: 372, navCollapsed: false,
+  imageModel: 'flare', imageStyle: 'editorial', imageRatio: 'wide',
+};
 export const mode: NewsMode = process.env.NEWS_MODE === 'demo' ? 'demo' : 'live';
 
 export async function bootstrapCatalog(db: PrismaClient) {

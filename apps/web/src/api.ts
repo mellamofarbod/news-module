@@ -1,7 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import type { Status } from '@newsroom/shared';
 
-const prefix = '/api/v1/news';
+export const prefix = '/api/v1/news';
 
 export async function api<T>(path: string, options?: { method?: string; body?: unknown; signal?: AbortSignal }): Promise<T> {
   const response = await fetch(prefix + path, {

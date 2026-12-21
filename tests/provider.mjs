@@ -13,8 +13,27 @@ createServer(async (request, response) => {
     response.writeHead(400).end();
     return;
   }
+  if (input.tools) {
+    const tool = input.tools[0];
+    if (input.model !== 'gpt-6.3-astra' || input.tool_choice !== 'required' || tool.type !== 'image_generation'
+      || tool.output_format !== 'png' || !['gpt-image-2.5-flare', 'gpt-image-2.5-sunburst'].includes(tool.model)) {
+      response.writeHead(400).end();
+      return;
+    }
+    if (input.input === 'fail' || (input.input === 'fallback' && tool.model.endsWith('flare'))) {
+      response.writeHead(503).end();
+      return;
+    }
+    const item = { type: 'image_generation_call', result: 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=' };
+    await new Promise(resolve => setTimeout(resolve, input.input === 'fallback' ? 100 : 1600));
+    response.writeHead(200, { 'Content-Type': 'text/event-stream' }).end(
+      'event: response.output_item.done\ndata: ' + JSON.stringify({ item }) +
+      '\n\nevent: response.completed\ndata: {"response":{"status":"completed","output":[]}}\n\n',
+    );
+    return;
+  }
   const source = JSON.parse(input.input);
-  const content = source.headline
+  const content = input.instructions.includes('visual brief') ? 'An editorial still life illustrating the economy.' : source.headline
     ? 'ایران سیاست‌های ارزی تازه را اعلام کرد'
     : JSON.stringify({
       headline: 'پیش‌نویس تحریریه', lead: 'خلاصه گزارش منبع [1]',

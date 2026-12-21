@@ -35,6 +35,16 @@ The initial collection starts with the API. The News feed exposes a manual updat
 
 Fill in `AI_BASE_URL`, `AI_API_KEY`, and `AI_MODEL` in `apps/api/.env`, then restart the API. Use the provider’s OpenAI-compatible base URL, commonly ending in `/v1`. The backend uses the Responses API and supports both JSON and server-sent events. In the default `AI_API_STYLE=auto` mode, it tries Chat Completions if the Responses endpoint is unavailable. Set `AI_API_STYLE=chat` for a Chat Completions-only provider. Generation sends the selected reports to the provider. The UI shows a configuration notice until all three settings are present.
 
+### Lead images and preview
+
+Choose **تولید تصویر اصلی** when generating a draft. The article is editable while its image is prepared. The backend sends the headline, lead and a body excerpt to the text model for an English brief. It then requests a PNG via the same provider's Responses endpoint. Image generation requires the Astra image tool even when text uses Chat Completions. It can incur additional charges.
+
+In **تنظیمات** choose Astra + Flare (default) or Astra + Sunburst, editorial or conceptual illustration, and a wide or square display. Recoverable rendering failures try the alternate model once. The displayed crop leaves the original PNG intact. The image controls let you download, remove, retry or edit the brief. An empty brief uses the latest saved article. A new image replaces the previous image and clears its caption and alternative text only after successful generation.
+
+Use **پیش‌نمایش خبر** to read the current article including unsaved edits and citations. **ذخیره ویرایش** saves text and optional image descriptions. Each draft has one current image in PostgreSQL. Article version history tracks text. A server restart preserves completed images. An interrupted generation can be retried after its nine-minute timeout.
+
+### Demo mode
+
 For an offline walkthrough, run `npm run db:demo`, set `NEWS_MODE=demo`, and restart the API. The sample reports and trends are labeled and isolated from live collection. Return to `NEWS_MODE=live` for current reports. Both modes use one local reviewer profile.
 
 The demo photograph, [North of Tehran Skyline view](https://commons.wikimedia.org/wiki/File:North_of_Tehran_Skyline_view.jpg), is by Ninara and licensed under [CC BY-SA 3.0](https://creativecommons.org/licenses/by-sa/3.0/). Its display is cropped in the reader.

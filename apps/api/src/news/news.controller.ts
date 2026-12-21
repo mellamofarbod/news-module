@@ -1,5 +1,7 @@
 import { BadRequestException, Body, Controller, Delete, Get, NotFoundException, Param, Patch, Post, Query } from '@nestjs/common';
-import { ApiProperty, ApiPropertyOptional, ApiTags } from '@nestjs/swagger';
+import { ApiOkResponse, ApiProduces, ApiProperty, ApiPropertyOptional, ApiTags } from '@nestjs/swagger';
+import { ValidateNested } from 'class-validator';
+import { DraftImages } from './draft-images';
 import { Type } from 'class-transformer';
 import { ArrayMaxSize, ArrayMinSize, IsArray, IsBoolean, IsDateString, IsIn, IsInt, IsObject, IsOptional, IsString, Max, MaxLength, Min, MinLength } from 'class-validator';
 import type { FeedFilters, SourceKind } from '../../../../packages/shared/src';
@@ -31,6 +33,9 @@ class StateBody {
 }
 class EnabledBody { @ApiProperty() @IsBoolean() enabled!: boolean; }
 class PreferencesBody {
+  @ApiPropertyOptional({ enum: ['flare', 'sunburst'] }) @IsOptional() @IsIn(['flare', 'sunburst']) imageModel?: string;
+  @ApiPropertyOptional({ enum: ['editorial', 'conceptual'] }) @IsOptional() @IsIn(['editorial', 'conceptual']) imageStyle?: string;
+  @ApiPropertyOptional({ enum: ['wide', 'square'] }) @IsOptional() @IsIn(['wide', 'square']) imageRatio?: string;
   @ApiPropertyOptional({ enum: ['comfortable', 'compact'] }) @IsOptional() @IsIn(['comfortable', 'compact']) density?: string;
   @ApiPropertyOptional() @IsOptional() @IsInt() @Min(300) @Max(520) feedWidth?: number;
   @ApiPropertyOptional() @IsOptional() @IsBoolean() navCollapsed?: boolean;
@@ -66,13 +71,23 @@ class TrendsQuery {
   @ApiPropertyOptional({ enum: ['true', 'false'] }) @IsOptional() @IsIn(['true', 'false']) iran = 'false';
 }
 class GenerateBody {
+  @ApiPropertyOptional({ default: false }) @IsOptional() @IsBoolean() generateImage?: boolean;
   @ApiProperty({ type: [String] }) @IsArray() @ArrayMinSize(1) @ArrayMaxSize(12) @IsString({ each: true }) sourceIds!: string[];
   @ApiProperty({ enum: ['neutral', 'formal', 'plain'] }) @IsIn(['neutral', 'formal', 'plain']) tone!: string;
   @ApiProperty({ enum: ['short', 'medium', 'long'] }) @IsIn(['short', 'medium', 'long']) length!: string;
   @ApiPropertyOptional() @IsOptional() @IsString() @MaxLength(2_000) instructions?: string;
   @ApiPropertyOptional() @IsOptional() @IsString() draftId?: string;
 }
+class ImageRequest {
+  @ApiPropertyOptional() @IsOptional() @IsString() @MaxLength(2000) prompt?: string;
+}
+class ImageMetadata {
+  @ApiProperty() @IsString() @MinLength(1) @MaxLength(64) revision!: string;
+  @ApiProperty() @IsString() @MaxLength(500) caption!: string;
+  @ApiProperty() @IsString() @MaxLength(500) alt!: string;
+}
 class DraftBody {
+  @ApiPropertyOptional({ type: ImageMetadata }) @IsOptional() @IsObject() @ValidateNested() @Type(() => ImageMetadata) image?: ImageMetadata;
   @ApiProperty() @IsString() @MinLength(1) @MaxLength(400) headline!: string;
   @ApiProperty() @IsString() @MaxLength(4_000) lead!: string;
   @ApiProperty() @IsString() @MinLength(1) @MaxLength(50_000) body!: string;
@@ -89,7 +104,7 @@ const title = (value: string) => {
 export class NewsController {
   constructor(
     private readonly news: NewsService, private readonly db: Database,
-    private readonly collector: Collection, private readonly ai: NewsAI,
+    private readonly collector: Collection, private readonly ai: NewsAI, private readonly images: DraftImages,
   ) {}
 
   @Get('status') status() { return this.news.status(this.ai.configured); }
@@ -164,6 +179,13 @@ export class NewsController {
   }
 
   @Get('drafts') drafts() { return this.ai.list(); }
+  @Get('drafts/:id/image') draftImage(@Param('id') id: string) { return this.images.status(id); }
+  @Post('drafts/:id/image') renderImage(@Param('id') id: string, @Body() body: ImageRequest) {
+    return this.images.start(id, body.prompt);
+  }
+  @Delete('drafts/:id/image') removeImage(@Param('id') id: string) { return this.images.remove(id); }
+  @Get('drafts/:id/image/:revision') @ApiProduces('image/png') @ApiOkResponse({ schema: { type: 'string', format: 'binary' } })
+  imageFile(@Param('id') id: string, @Param('revision') revision: string) { return this.images.file(id, revision); }
   @Get('drafts/:id') draft(@Param('id') id: string) { return this.ai.get(id); }
   @Post('drafts/generate') generate(@Body() body: GenerateBody) { return this.ai.generate(body); }
   @Patch('drafts/:id') saveDraft(@Param('id') id: string, @Body() body: DraftBody) { return this.ai.save(id, body); }

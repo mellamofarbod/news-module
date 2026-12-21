@@ -4,6 +4,8 @@ import { NestFactory } from '@nestjs/core';
 import { ScheduleModule } from '@nestjs/schedule';
 import { DocumentBuilder, SwaggerModule } from '@nestjs/swagger';
 import { NewsAI } from './news/ai';
+import { AIProvider } from './news/ai-provider';
+import { DraftImages } from './news/draft-images';
 import { Collection } from './news/collection';
 import { Database } from './news/database';
 import { NewsController } from './news/news.controller';
@@ -12,7 +14,7 @@ import { NewsService } from './news/news.service';
 @Module({
   imports: [ScheduleModule.forRoot()],
   controllers: [NewsController],
-  providers: [Database, Collection, NewsService, NewsAI],
+  providers: [Database, Collection, NewsService, AIProvider, DraftImages, NewsAI],
 })
 class AppModule {}
 

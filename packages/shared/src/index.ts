@@ -75,7 +75,21 @@ export interface Watch { id: string; title: string; terms: string[]; sourceIds: 
 export interface Alert { id: string; watchTitle: string; report: Report; acknowledged: boolean; createdAt: string }
 export interface SavedSearch { id: string; title: string; filters: FeedFilters }
 export interface SourceGroup { id: string; title: string; sourceIds: string[] }
-export interface Preferences { density: 'comfortable' | 'compact'; feedWidth: number; navCollapsed: boolean }
+export interface ImagePreferences {
+  imageModel: 'flare' | 'sunburst';
+  imageStyle: 'editorial' | 'conceptual';
+  imageRatio: 'wide' | 'square';
+}
+export interface Preferences extends ImagePreferences { density: 'comfortable' | 'compact'; feedWidth: number; navCollapsed: boolean }
+export interface LeadImage {
+  status: 'empty' | 'pending' | 'ready' | 'failed';
+  revision: string | null;
+  model: ImagePreferences['imageModel'] | null;
+  prompt: string;
+  caption: string;
+  alt: string;
+  error: string | null;
+}
 export interface FeedFilters { q?: string; source?: string; kind?: SourceKind; section?: string; flag?: 'unread' | 'bookmarks' | 'breaking'; region?: string; language?: string; period?: '1' | '6' | '24' | '168'; group?: string }
 export interface ReportPage { items: Report[]; next: string | null; total: number; latest: string | null }
 export interface Status { mode: NewsMode; aiConfigured: boolean; running: boolean; intervalMinutes: number; counts: { news: number; unread: number; breaking: number; bookmarks: number; alerts: number }; lastSuccess: string | null }

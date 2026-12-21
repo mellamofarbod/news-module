@@ -1,10 +1,23 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { AIResponseError, readAIText } from './ai-response';
+import { AIResponseError, readAIImage, readAIText } from './ai-response';
 
 const headers = { 'Content-Type': 'text/event-stream; charset=utf-8' };
 const sse = (events: string[]) => new Response(events.join('\r\n\r\n') + '\r\n\r\n', { headers });
 const event = (name: string, data: unknown) => 'event: ' + name + '\r\ndata: ' + JSON.stringify(data);
+const image = { type: 'image_generation_call', result: 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=' };
+
+test('image results survive empty Flare completions and support final-only SSE and JSON', async () => {
+  const first = event('response.output_item.done', { item: image });
+  const last = (output: unknown[]) => event('response.completed', { response: { status: 'completed', output } });
+  for (const response of [sse([first, last([])]), sse([last([image])]), Response.json({ output: [image] })]) {
+    assert.equal((await readAIImage(response)).toString('base64'), image.result);
+  }
+  await assert.rejects(readAIImage(sse([first])), { issue: 'incomplete' });
+  await assert.rejects(readAIImage(sse([first, event('response.failed', {})])), { issue: 'provider-error' });
+  await assert.rejects(readAIImage(sse([last([])])), { issue: 'empty' });
+  await assert.rejects(readAIImage(Response.json({ output: [{ ...image, result: 'invalid' }] })), { issue: 'invalid' });
+});
 const finalOutput = {
   status: 'completed',
   output: [

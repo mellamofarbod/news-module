@@ -24,7 +24,8 @@ type WorkspaceState = {
 };
 
 export const useWorkspace = create<WorkspaceState>()(persist(set => ({
-  preferences: { density: 'comfortable', feedWidth: 372, navCollapsed: false },
+  preferences: { density: 'comfortable', feedWidth: 372, navCollapsed: false,
+    imageModel: 'flare', imageStyle: 'editorial', imageRatio: 'wide' },
   update: value => set(state => ({ preferences: { ...state.preferences, ...value } })),
   selection: [],
   toggleSelection: id => set(state => ({ selection: state.selection.includes(id) ? state.selection.filter(item => item !== id) : [...state.selection, id].slice(0, 12) })),

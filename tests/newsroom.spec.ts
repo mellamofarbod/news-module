@@ -67,6 +67,10 @@ test('watches alert once and drafts work with a configured compatible endpoint',
   await expect(editor.locator('p')).toHaveText(generatedParagraphs);
   await editor.fill('متن بازبینی‌شده خبر [1]');
   await page.getByLabel('تیتر', { exact: true }).fill('تیتر بازبینی‌شده تحریریه');
+  await page.getByRole('button', { name: 'پیش‌نمایش خبر' }).click();
+  await expect(page.getByRole('dialog')).toContainText('تیتر بازبینی‌شده تحریریه');
+  await expect(page.getByRole('dialog').locator('img')).toHaveCount(0);
+  await page.keyboard.press('Escape');
   await page.getByRole('button', { name: 'ذخیره ویرایش' }).click();
   await expect(page.getByText('پیش‌نویس ذخیره شد')).toBeVisible();
   await page.reload();
@@ -75,6 +79,73 @@ test('watches alert once and drafts work with a configured compatible endpoint',
   await page.getByRole('button', { name: 'تولید نسخه جدید' }).click();
   await expect(editor.locator('p')).toHaveText(generatedParagraphs);
   expect(pageErrors).toEqual([]);
+});
+
+test('lead image generation, preview, persistence, failure, fallback and deletion', async ({ page, request }) => {
+  const previous = await (await request.get(prefix + '/preferences')).json();
+  await request.patch(prefix + '/preferences', { data: { imageModel: 'flare', imageRatio: 'wide' } });
+  try {
+    await page.goto('/news?report=' + demoReport);
+    await page.getByRole('button', { name: 'نگارش از این خبر' }).click();
+    const choice = page.getByLabel('تولید تصویر اصلی', { exact: true });
+    await expect(choice).not.toBeChecked();
+    await choice.check();
+    await page.getByRole('button', { name: 'تولید پیش‌نویس' }).click();
+    await expect(page.getByText('در حال تولید تصویر…')).toBeVisible();
+    const title = page.getByLabel('تیتر', { exact: true });
+    await title.fill('تیتر تازه برای پیش‌نمایش');
+    const path = prefix + '/drafts/' + new URL(page.url()).searchParams.get('draft') + '/image';
+    const status = async () => (await request.get(path)).json();
+    const picture = page.locator('.image-panel img');
+    await expect(picture).toHaveJSProperty('naturalWidth', 1);
+    const first = await status();
+    expect(first.model).toBe('flare');
+    expect(first.prompt).toContain('editorial still life');
+    await expect(title).toHaveValue('تیتر تازه برای پیش‌نمایش');
+    await page.getByLabel('زیرنویس تصویر').fill('نمایی از بازار');
+    await page.getByLabel('متن جایگزین').fill('بازار ارز');
+    await page.getByRole('button', { name: 'پیش‌نمایش خبر' }).click();
+    const preview = page.getByRole('dialog');
+    await expect(preview.getByRole('heading', { name: 'تیتر تازه برای پیش‌نمایش' })).toBeVisible();
+    await expect(preview.getByRole('img', { name: 'بازار ارز' })).toBeVisible();
+    await expect(preview.locator('figcaption')).toHaveText('نمایی از بازار');
+    await expect(preview).not.toContainText('تصویرسازی با هوش مصنوعی');
+    await expect(preview.locator('footer a')).toHaveCount(1);
+    await page.keyboard.press('Escape');
+    await page.getByRole('button', { name: 'ذخیره ویرایش' }).click();
+    await expect(page.getByText('پیش‌نویس ذخیره شد')).toBeVisible();
+    await page.reload();
+    await expect(page.getByLabel('زیرنویس تصویر')).toHaveValue('نمایی از بازار');
+    await expect(picture).toHaveAttribute('alt', 'بازار ارز');
+    await page.getByRole('button', { name: 'تولید دوباره' }).click();
+    await page.getByLabel('شرح تصویر به انگلیسی').fill('fail');
+    await page.getByRole('button', { name: 'شروع تولید' }).click();
+    await expect(page.getByRole('alert')).toContainText('تولید تصویر ممکن نشد');
+    await expect(picture).toHaveAttribute('src', path + '/' + first.revision);
+    await page.getByRole('button', { name: 'تلاش دوباره' }).click();
+    await page.getByLabel('شرح تصویر به انگلیسی').fill('fallback');
+    await page.getByRole('button', { name: 'شروع تولید' }).click();
+    await expect.poll(async () => (await status()).model).toBe('sunburst');
+    await expect(picture).not.toHaveAttribute('src', path + '/' + first.revision);
+    await page.getByRole('button', { name: 'حذف تصویر' }).click();
+    await preview.getByRole('button', { name: 'حذف', exact: true }).click();
+    await expect(picture).toHaveCount(0);
+    await expect(title).toHaveValue('تیتر تازه برای پیش‌نمایش');
+    expect((await request.post(path, { data: { prompt: 'slow' } })).ok()).toBeTruthy();
+    expect((await request.post(path, { data: {} })).status()).toBe(409);
+    await request.delete(path);
+    await new Promise(resolve => setTimeout(resolve, 1900));
+    expect((await status()).status).toBe('empty');
+    await page.goto('/settings');
+    await page.getByLabel('مدل تصویر').selectOption('sunburst');
+    await page.getByLabel('نسبت نمایش').selectOption('square');
+    await expect.poll(async () => (await (await request.get(prefix + '/preferences')).json()).imageRatio).toBe('square');
+    await page.reload();
+    await expect(page.getByLabel('مدل تصویر')).toHaveValue('sunburst');
+    await expect(page.getByLabel('نسبت نمایش')).toHaveValue('square');
+  } finally {
+    await request.patch(prefix + '/preferences', { data: { imageModel: previous.imageModel, imageRatio: previous.imageRatio } });
+  }
 });
 
 test('keyboard shortcuts and responsive navigation preserve access to the reader', async ({ page, request }) => {

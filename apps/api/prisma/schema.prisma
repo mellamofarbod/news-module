@@ -173,7 +173,21 @@ model Draft {
   content   Json
   updatedAt DateTime  @updatedAt
   versions  DraftVersion[]
+  image     DraftImage?
   @@index([userId, mode, updatedAt])
+}
+model DraftImage {
+  draftId   String   @id
+  draft     Draft    @relation(fields: [draftId], references: [id], onDelete: Cascade)
+  jobId     String?
+  startedAt DateTime @default(now())
+  error     String?
+  prompt    String   @default("")
+  revision  String?
+  model     String?
+  png       Bytes?
+  caption   String   @default("")
+  alt       String   @default("")
 }
 model DraftVersion {
   id        String   @id @default(cuid())

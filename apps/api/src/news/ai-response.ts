@@ -94,8 +94,53 @@ function requireText(value: unknown): string {
   return value.trim();
 }
 
+type ProviderResponse = { headers: { get(name: string): string | null }; body: AIStream | null; json(): Promise<unknown> };
+
+function pngResult(value: unknown): Buffer<ArrayBuffer> | undefined {
+  const { type, result } = record(value);
+  if (type !== 'image_generation_call' || typeof result !== 'string' || !result) return;
+  if (result.length > 24 * 1024 * 1024) throw new AIResponseError('invalid');
+  const bytes = Buffer.from(result, 'base64');
+  if (bytes.length < 45 || bytes.readBigUInt64BE(0) !== 0x89504e470d0a1a0an ||
+      bytes.toString('ascii', 12, 16) !== 'IHDR' ||
+      bytes.toString('ascii', bytes.length - 8, bytes.length - 4) !== 'IEND') throw new AIResponseError('invalid');
+  return bytes;
+}
+
+function completedImage(value: unknown, earlier?: Buffer<ArrayBuffer>): Buffer<ArrayBuffer> {
+  const { output, error, status } = record(value);
+  if (error || status === 'failed' || status === 'cancelled') throw new AIResponseError('provider-error');
+  if (status && status !== 'completed') throw new AIResponseError('incomplete');
+  if (earlier) return earlier;
+  if (Array.isArray(output)) for (const item of output) {
+    const png = pngResult(item);
+    if (png) return png;
+  }
+  throw new AIResponseError('empty');
+}
+
+export async function readAIImage(response: ProviderResponse): Promise<Buffer<ArrayBuffer>> {
+  if (!response.headers.get('content-type')?.toLowerCase().includes('text/event-stream')) {
+    return completedImage(await response.json());
+  }
+  if (!response.body) throw new AIResponseError('empty');
+  // Flare can deliver the only copy of the PNG before an empty completion.
+  let earlier: Buffer<ArrayBuffer> | undefined;
+  for await (const event of streamEvents(response.body)) {
+    if (!event.data.trim()) continue;
+    if (event.data.trim() === '[DONE]') break;
+    const data = parseEvent(event.data);
+    const name = data.type ?? event.name;
+    if (name === 'response.failed' || name === 'error' || data.error) throw new AIResponseError('provider-error');
+    if (name === 'response.incomplete') throw new AIResponseError('incomplete');
+    if (name === 'response.output_item.done') earlier ??= pngResult(data.item);
+    if (name === 'response.completed') return completedImage(data.response, earlier);
+  }
+  throw new AIResponseError('incomplete');
+}
+
 export async function readAIText(
-  response: { headers: { get(name: string): string | null }; body: AIStream | null; json(): Promise<unknown> },
+  response: ProviderResponse,
   protocol: AIProtocol,
 ): Promise<string> {
   const type = response.headers.get('content-type')?.toLowerCase() ?? '';
