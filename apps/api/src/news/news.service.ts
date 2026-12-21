@@ -1,7 +1,7 @@
 import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 import type { Evidence, FeedFilters, IntelRow, NewsEvent, Report, Revision, SourceKind, Status } from '../../../../packages/shared/src';
-import { defaultKeywords } from './catalog';
+import { defaultKeywords, sources } from './catalog';
 import { Collection } from './collection';
 import { canonicalUrl, matchesTerms, normalize, publicUrl, similarity } from './content';
 import { Database, defaultPreferences, mode, reviewer } from './database';
@@ -9,6 +9,10 @@ import { Database, defaultPreferences, mode, reviewer } from './database';
 const includeReport = { source: true, states: { where: { userId: reviewer } } } as const;
 type ReportRow = Prisma.ReportGetPayload<{ include: typeof includeReport }>;
 const groupInclude = { reports: { include: includeReport, orderBy: [{ sortAt: 'asc' }, { id: 'asc' }] } } satisfies Prisma.EventInclude;
+const wire = {
+  collections: { has: 'feed' }, wireEligible: true,
+  sourceId: { in: sources.filter(s => ['LOCAL', 'INTERNATIONAL', 'SOCIAL'].includes(s.kind)).map(s => s.id) },
+};
 const hour = 3_600_000;
 
 export function reportView(row: ReportRow, includeText = true): Report {
@@ -33,7 +37,7 @@ export class NewsService {
   constructor(readonly db: Database, private readonly collection: Collection) {}
 
   async status(aiConfigured: boolean): Promise<Status> {
-    const feed = { mode, collections: { has: 'feed' } };
+    const feed = { mode, ...wire };
     const [news, unread, breaking, bookmarks, alerts, latest] = await Promise.all([
       this.db.report.count({ where: feed }),
       this.db.report.count({ where: { ...feed, ...readWhere } }),
@@ -58,7 +62,7 @@ export class NewsService {
     await this.db.$transaction(async tx => {
       await tx.$executeRaw`UPDATE "User" SET preferences = preferences || ${JSON.stringify(update)}::jsonb WHERE id = ${reviewer}`;
       if (update.keywords) await tx.endpoint.updateMany({
-        where: { OR: [{ source: { kind: 'INTERNATIONAL' } }, { sourceId: 'google-iran' }] },
+        where: { sourceId: 'google-iran' },
         data: { etag: null, modified: null },
       });
     });
@@ -70,9 +74,25 @@ export class NewsService {
       where: { id: { not: { startsWith: 'publisher:' } } },
       include: { endpoints: { orderBy: { id: 'asc' } } },
     });
+    const [{ midnight }] = await this.db.$queryRaw<{ midnight: Date }[]>`
+      SELECT date_trunc('day', now() AT TIME ZONE 'Asia/Tehran') AT TIME ZONE 'Asia/Tehran' AS midnight`;
+    const where = { mode, ...wire };
+    const [latest, today, unread, sections] = await Promise.all([
+      this.db.report.groupBy({ by: ['sourceId'], where, _max: { publishedAt: true } }),
+      this.db.report.groupBy({ by: ['sourceId'], where: { ...where, sortAt: { gte: midnight } }, _count: true }),
+      this.db.report.groupBy({ by: ['sourceId'], where: { ...where, ...readWhere }, _count: true }),
+      this.db.$queryRaw<{ sourceId: string; section: string }[]>`
+        SELECT DISTINCT "sourceId", unnest(sections) AS section FROM "Report"
+        WHERE mode = ${mode} AND "wireEligible" AND 'feed' = ANY(collections) ORDER BY 1, 2`,
+    ]);
     const order = ['irna', 'isna', 'tasnim', 'ecoiran', 'journalists', 'bloomberg', 'economist', 'cnbc', 'reuters', 'google-iran', 'google-world', 'google-trends', 'manual'];
     return rows.sort((a, b) => order.indexOf(a.id) - order.indexOf(b.id)).map(source => ({
-      ...source, endpoints: source.endpoints.map(({ etag: _etag, modified: _modified, ...endpoint }) =>
+      ...source, activity: {
+        unread: unread.find(item => item.sourceId === source.id)?._count ?? 0,
+        today: today.find(item => item.sourceId === source.id)?._count ?? 0,
+        latest: latest.find(item => item.sourceId === source.id)?._max.publishedAt?.toISOString() ?? null,
+        sections: sections.filter(item => item.sourceId === source.id).map(item => item.section),
+      }, endpoints: source.endpoints.map(({ etag: _etag, modified: _modified, ...endpoint }) =>
         mode === 'demo' ? { ...endpoint, health: 'DEMO', lastAttempt: null, lastSuccess: null, error: null } : endpoint),
     }));
   }
@@ -85,8 +105,10 @@ export class NewsService {
     return { id, enabled };
   }
 
-  async feed(filters: FeedFilters, cursor?: string, until?: string) {
-    const scoped = filters.flag === 'bookmarks' ? {} : { collections: { has: filters.region || 'feed' } };
+  private async feedWhere(filters: FeedFilters) {
+    const scoped = filters.flag === 'bookmarks' ? {} :
+      filters.region && filters.region !== 'feed' ? { collections: { has: filters.region } } :
+      filters.source === 'manual' ? { collections: { has: 'feed' } } : wire;
     const conditions: Prisma.ReportWhereInput[] = [{ mode, ...scoped }];
     if (filters.flag === 'unread') conditions.push(readWhere);
     if (filters.flag === 'bookmarks') conditions.push(bookmarkWhere);
@@ -102,17 +124,21 @@ export class NewsService {
     }
     const query = normalize(filters.q ?? '');
     if (query) for (const term of query.split(' ').slice(0, 12)) conditions.push({ searchable: { contains: term } });
-    const where = { AND: conditions };
+    return { AND: conditions };
+  }
+
+  async feed(filters: FeedFilters, cursor?: string, until?: string) {
+    const where = await this.feedWhere(filters);
     const [total, latest, rows] = await Promise.all([
       this.db.report.count({ where }),
       this.db.report.aggregate({ where, _max: { observedAt: true } }),
       this.db.report.findMany({
-        where: { AND: [...conditions, ...(until ? [{ observedAt: { lte: new Date(until) } }] : [])] },
+        where: { AND: [...where.AND, ...(until ? [{ observedAt: { lte: new Date(until) } }] : [])] },
         orderBy: [{ sortAt: 'desc' }, { id: 'desc' }], include: includeReport, take: 41,
         ...(cursor ? { cursor: { id: cursor }, skip: 1 } : {}),
       }),
     ]);
-    const items = rows.slice(0, 40).map(row => reportView(row, false));
+    const items = rows.slice(0, 40).map(row => reportView(row, filters.source === row.sourceId && row.source.kind === 'SOCIAL'));
     return { items, next: rows.length > 40 ? items.at(-1)!.id : null, total, latest: latest._max.observedAt?.toISOString() ?? null };
   }
 
@@ -155,20 +181,48 @@ export class NewsService {
     return reportView(await this.requireReport(id));
   }
 
-  async events(q?: string) {
-    const where = {
-      mode,
-      reports: { some: { collections: { hasSome: ['feed', 'discovery'] } } },
-      ...(q ? { OR: [
-        { title: { contains: q, mode: 'insensitive' as const } },
-        { reports: { some: { searchable: { contains: normalize(q) } } } },
-      ] } : {}),
-    };
-    const events = await this.db.event.findMany({
-      where, include: { ...groupInclude, reports: { ...groupInclude.reports, take: 4 }, _count: { select: { reports: true } } },
-      orderBy: { updatedAt: 'desc' }, take: 80,
+  async suggestions(ids: string[]) {
+    const selected = await this.reports(ids);
+    if (!selected.length) return [];
+    const events = selected.flatMap(r => r.eventId ? [r.eventId] : []);
+    const windows = selected.map(r => ({
+      sortAt: { gte: new Date(Date.parse(r.sortAt) - 48 * hour), lte: new Date(Date.parse(r.sortAt) + 48 * hour) },
+    }));
+    const base = { mode, ...wire, id: { notIn: ids } };
+    const [linked, recent] = await Promise.all([
+      this.db.report.findMany({ where: { ...base, eventId: { in: events } }, include: includeReport, orderBy: { sortAt: 'desc' }, take: 60 }),
+      this.db.report.findMany({ where: { ...base, OR: windows }, include: includeReport, orderBy: { sortAt: 'desc' }, take: 400 }),
+    ]);
+    const candidates = new Map([...linked, ...recent].map(row => [row.id, row]));
+    return [...candidates.values()].flatMap(row => {
+      const sameEvent = Boolean(row.eventId && events.includes(row.eventId));
+      let score = 0;
+      for (const report of selected) {
+        const match = similarity(report.title + ' ' + report.summary, row.title + ' ' + row.summary);
+        if (match.shared >= 2) score = Math.max(score, match.score);
+      }
+      if (!sameEvent && score < .18) return [];
+      return [{ score: score + Number(sameEvent), report: reportView(row, false),
+        reason: sameEvent ? 'پوشش همین رویداد' : 'شباهت متن و نزدیکی زمان انتشار' }];
+    }).sort((a, b) => b.score - a.score).slice(0, 5).map(({ report, reason }) => ({ report, reason }));
+  }
+
+  async events(filters: FeedFilters) {
+    const where = await this.feedWhere(filters);
+    const latest = await this.db.report.groupBy({
+      by: ['eventId'], where: { ...where, eventId: { not: null } },
+      _max: { sortAt: true }, _count: true, orderBy: { _max: { sortAt: 'desc' } }, take: 80,
     });
-    return events.map(row => this.eventView(row, [], row._count.reports));
+    const events = await this.db.event.findMany({
+      where: { mode, id: { in: latest.map(row => row.eventId!) } },
+      include: { reports: { where, include: includeReport, orderBy: { sortAt: 'desc' }, take: 1 } },
+    });
+    return latest.flatMap(group => {
+      const row = events.find(event => event.id === group.eventId);
+      if (!row?.reports.length) return [];
+      return [{ ...this.eventView(row, [], group._count), title: row.reports[0].editorGrouped ? row.title : row.reports[0].title,
+        updatedAt: group._max.sortAt!.toISOString() }];
+    });
   }
 
   private eventView(row: Prisma.EventGetPayload<{ include: typeof groupInclude }>, evidence: Evidence[], count = row.reports.length): NewsEvent {
@@ -179,16 +233,16 @@ export class NewsService {
     };
   }
 
-  async event(id: string) {
-    const row = await this.db.event.findFirst({ where: { id, mode, reports: { some: {} } }, include: groupInclude });
+  async event(id: string, filters?: FeedFilters) {
+    const where = filters ? await this.feedWhere(filters) : { wireEligible: true };
+    const row = await this.db.event.findFirst({ where: { id, mode, reports: { some: where } },
+      include: { reports: { ...groupInclude.reports, where } } });
     if (!row) throw new NotFoundException('رویداد پیدا نشد');
     const ids = row.reports.map(report => report.id);
     const evidence = await this.db.evidence.findMany({
-      where: { OR: [
-        { fromId: { in: ids }, to: { mode } },
-        { toId: { in: ids }, from: { mode } },
-      ] },
+      where: { fromId: { in: ids }, toId: { in: ids } },
     });
+    if (filters && !row.reports.some(r => r.editorGrouped)) row.title = row.reports.at(-1)!.title;
     return this.eventView(row, evidence.map(item => ({ ...item, kind: item.kind as Evidence['kind'] })));
   }
 
@@ -247,7 +301,7 @@ export class NewsService {
     const window = hours * hour;
     const start = now - window;
     const rows = await this.db.report.findMany({
-      where: { mode, eventId: { not: null }, collections: { hasSome: ['feed', 'discovery'] }, sortAt: { gte: new Date(start - window), lte: new Date(now) } },
+      where: { mode, wireEligible: true, eventId: { not: null }, collections: { hasSome: ['feed', 'discovery'] }, sortAt: { gte: new Date(start - window), lte: new Date(now) } },
       include: { ...includeReport, event: true }, orderBy: { sortAt: 'desc' },
     });
     const history = Array<number>(8).fill(0);

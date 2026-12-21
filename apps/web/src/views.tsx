@@ -1,18 +1,13 @@
-import {
-  Activity, ArrowLeft, ArrowUpLeft, Bell, Bookmark, Check, CircleHelp, Database, Download, Eye, FilePenLine, Globe2, Image,
-  Link2, Newspaper, Plus, Radio, RefreshCw, Search, Settings, Sparkles, TrendingUp, Trash2, Zap,
-} from 'lucide-react';
+import { Activity, ArrowLeft, ArrowUpLeft, Bell, Bookmark, Database, Globe2, Image, Newspaper, Plus, Radio, RefreshCw, Settings, Sparkles, TrendingUp, Trash2, Zap } from 'lucide-react';
 import { lazy, Suspense, useEffect, useState, type ReactNode } from 'react';
 import type { Draft, DraftText, Intel, IntelRow, NewsSource, NewsTab, Preferences, Report, ReportDetail, ReportPage, SavedSearch, SourceGroup, Trend, Watch } from '@newsroom/shared';
 import { useNewsMutation, useNewsQuery, useStatus, withQuery } from './api';
-import { Button, datetime, downloadText, Empty, Failure, IconButton, labelKind, labelRegion, Modal, number, Select, useWorkspace, Waiting } from './core';
+import { Button, datetime, Empty, Failure, IconButton, labelKind, labelRegion, Modal, number, Select, useWorkspace, Waiting } from './core';
 import type { WorkspaceSearch } from './main';
 import { ReportReader } from './reader';
-import { ArticlePreview, ImageEditor, useDraftImage, type DraftEdit } from './draft-image';
 import { FeedItem, SourceMark, type OnNews } from './workspace';
 
 const CoverageChart = lazy(() => import('./coverage-chart'));
-const DraftEditor = lazy(() => import('./draft-editor'));
 
 function Page({ title, description, action, children }: { title: string; description?: string; action?: ReactNode; children: ReactNode }) {
   return <div className="page-scroll"><div className="wide-page">
@@ -84,7 +79,7 @@ export function WorldWorkspace({ view, search, onNews }: { view: 'world' | 'disc
   const patch = useNewsMutation<Report, { id: string; read?: boolean; bookmarked?: boolean; breaking?: boolean }>(
     value => '/reports/' + value.id, 'PATCH', ({ id: _id, ...body }) => body,
   );
-  const setSelection = useWorkspace(state => state.setSelection);
+  const compose = useWorkspace(state => state.compose);
   useEffect(() => {
     if (query.data) { const data = query.data; setPages(previous => cursor ? [...new Map([...previous, ...data.items].map(item => [item.id, item])).values()] : data.items); setNextCursor(data.next); }
   }, [query.data, cursor]);
@@ -122,7 +117,7 @@ export function WorldWorkspace({ view, search, onNews }: { view: 'world' | 'disc
     <Modal open={Boolean(search.report)} onOpenChange={open => { if (!open) onNews({ ...search, view, report: undefined }); }} title="مشاهده مطلب">
       <div className="modal-reader"><Result query={current}>{report => <ReportReader key={report.id} report={report}
         onEvent={event => onNews({ view: 'events', event })} onOpen={open}
-        onGenerate={() => { setSelection([report.id]); onNews({ view: 'generate' }); }}
+        onGenerate={() => { compose([report.id]); }}
         onState={value => patch.mutate({ id: report.id, ...value })} stateError={patch.error?.message} ai={status.data?.aiConfigured ?? false} />}</Result></div>
     </Modal>
   </Page>;
@@ -173,13 +168,13 @@ function SourceSettings({ settings, sources, onNews, changePreferences }: { sett
         <p className="muted">مدل جایگزین: <bdi>{display.imageModel === 'sunburst' ? 'Astra + Flare' : 'Astra + Sunburst'}</bdi> · برش تصویر فقط برای نمایش است و فایل اصلی را تغییر نمی‌دهد.</p>
       </div>
     </Card>}
-    <Card title="پایش بین‌المللی ایران" icon={<Globe2 size={18} />}>
+    <Card title="کشف خبرهای ایران در Google News" icon={<Globe2 size={18} />}>
       <form className="settings-content" onSubmit={event => {
         event.preventDefault();
         patch.mutate({ keywords: input.split(/[,،\n]/).map(word => word.trim()).filter(Boolean) }, { onSuccess: () => notify('کلیدواژه‌ها ذخیره شدند') });
       }}>
         <label>کلیدواژه‌های گزارش‌های مرتبط<textarea rows={2} value={input} onChange={event => setInput(event.target.value)} required /></label>
-        <p className="muted">واژه‌ها را با ویرگول جدا کنید. تغییرات در دریافت‌های بعدی اعمال می‌شوند.</p>
+        <p className="muted">این واژه‌ها برای جستجوی تکمیلی و روندها هستند. چهار رسانهٔ منتخب فقط با Iran، Tehran و Hormuz پایش می‌شوند.</p>
         {patch.isError && <p className="error-text">{patch.error.message}</p>}
         <Button type="submit" variant="primary" disabled={patch.isPending || !input.trim()}>ذخیره کلیدواژه‌ها</Button>
       </form>
@@ -256,110 +251,6 @@ function PersonalLists({ view, sources, onNews }: { view: NewsTab; sources: News
       {deletion.isError && <p className="error-text">{deletion.error.message}</p>}
       <div className="dialog-actions"><Button onClick={() => setRemove(undefined)}>بازگشت</Button><Button variant="danger" disabled={deletion.isPending}
         onClick={() => { if (remove) deletion.mutate(remove.id, { onSuccess: () => setRemove(undefined) }); }}>حذف</Button></div>
-    </Modal>
-  </Page>;
-}
-
-export function DraftWorkspace({ view, search, onNews }: { view: 'drafts' | 'generate'; search: WorkspaceSearch; onNews: OnNews }) {
-  const drafts = useNewsQuery<Draft[]>('/drafts', '/drafts', view === 'drafts');
-  const draft = useNewsQuery<Draft>('/drafts/' + search.draft, 'draft/' + search.draft, Boolean(search.draft));
-  const status = useStatus();
-  const notify = useWorkspace(state => state.notify);
-  const selection = useWorkspace(state => state.selection);
-  const setSelection = useWorkspace(state => state.setSelection);
-  const [formIds, setFormIds] = useState(selection);
-  const [query, setQuery] = useState('');
-  const [tone, setTone] = useState('neutral');
-  const [length, setLength] = useState('medium');
-  const [instructions, setInstructions] = useState('');
-  const [picker, setPicker] = useState(false);
-  const [history, setHistory] = useState(false);
-  const [preview, setPreview] = useState(false);
-  const [generateImage, setGenerateImage] = useState(false);
-  const image = useDraftImage(search.draft);
-  const [edited, setEdited] = useState<DraftText>();
-  const reports = useNewsQuery<ReportPage>(withQuery('/reports', { q: query }), 'pick/' + query, picker);
-  const picked = useNewsQuery<Report[]>(withQuery('/selected', { ids: formIds.join(',') }), 'selected/' + formIds.join(','), formIds.length > 0);
-  const generation = useNewsMutation<Draft, { sourceIds: string[]; tone: string; length: string; instructions: string; draftId?: string; generateImage: boolean }>('/drafts/generate');
-  const save = useNewsMutation<Draft, DraftEdit>('/drafts/' + search.draft, 'PATCH');
-  const liveDraft = search.draft && (draft.data ?? (generation.data?.id === search.draft ? generation.data : undefined));
-  const value = edited ?? (liveDraft || undefined);
-  const readyIds = formIds.length > 0 && picked.data?.length === formIds.length;
-  const insufficient = picked.data?.length && picked.data.every(report => report.access === 'HEADLINE');
-
-  useEffect(() => { if (draft.data && draft.data.id === search.draft) { setEdited(draft.data); setFormIds(draft.data.sources.map(report => report.id)); } }, [draft.data?.id, search.draft]);
-
-  if (view === 'drafts') return <Page title="پیش‌نویس‌ها" description="نسخه‌های ذخیره‌شده برای ویرایش و بازبینی تحریریه." action={<Button variant="primary" onClick={() => { setSelection([]); onNews({ view: 'generate' }); }}><Plus size={17} />نگارش تازه</Button>}>
-    <Card title="پیش‌نویس‌های خبر" icon={<FilePenLine size={19} />}>
-      <Result query={drafts}>{items => items.length ? <div className="personal-list">{items.map(item => <div key={item.id}>
-        <div><b dir="auto">{item.headline}</b><small>{datetime(item.updatedAt)} · {number(item.sources.length)} منبع</small></div>
-        <Button variant="ghost" onClick={() => onNews({ view: 'generate', draft: item.id })}>ویرایش<ArrowLeft size={15} /></Button>
-      </div>)}</div> : <Empty icon={<FilePenLine size={22} />} title="پیش‌نویسی ذخیره نشده است" />}</Result>
-    </Card>
-  </Page>;
-
-  return <Page title="نگارش هوشمند" description="تهیه پیش‌نویس فارسی با ارجاع به گزارش‌های انتخاب‌شده."
-    action={<Button onClick={() => onNews({ view: 'drafts' })}><FilePenLine size={16} />پیش‌نویس‌ها</Button>}>
-    {status.isError && <p className="error-text">{status.error.message}</p>}
-    {status.data && !status.data.aiConfigured && <div className="callout"><CircleHelp size={19} />برای تولید و ترجمه، اتصال هوش مصنوعی را در محیط سرور پیکربندی کنید.</div>}
-    {draft.isError && <p className="error-text">{draft.error.message}</p>}
-    <div className="draft-grid">
-      <div>
-        <Card title="منابع انتخاب‌شده" icon={<Newspaper size={18} />} action={<IconButton label="افزودن منبع" onClick={() => setPicker(true)}><Plus size={18} /></IconButton>}>
-          {!formIds.length && <Empty title="منبعی انتخاب نشده است" action={<Button onClick={() => setPicker(true)}>انتخاب از جریان خبر</Button>} />}
-          {!!formIds.length && <Result query={picked}>{items => <div className="picked-reports">{items.map(item => <div key={item.id}>
-            <SourceMark source={item.source} size="small" /><span><b dir="auto">{item.title}</b><small>{item.source.name}{item.access === 'HEADLINE' && ' · فقط تیتر'}</small></span>
-            <IconButton label="حذف از منابع" onClick={() => setFormIds(values => values.filter(id => id !== item.id))}><Trash2 size={15} /></IconButton>
-          </div>)}</div>}</Result>}
-        </Card>
-        <Card title="تنظیمات نگارش" icon={<Settings size={17} />}><div className="settings-content">
-          <label>لحن<Select value={tone} onChange={event => setTone(event.target.value)}><option value="neutral">خبری و بی‌طرف</option><option value="formal">رسمی</option><option value="plain">ساده و روشن</option></Select></label>
-          <label>طول خبر<Select value={length} onChange={event => setLength(event.target.value)}><option value="short">کوتاه</option><option value="medium">متوسط</option><option value="long">مفصل</option></Select></label>
-          <label>دستور تکمیلی<textarea rows={4} value={instructions} maxLength={2000} onChange={event => setInstructions(event.target.value)} placeholder="نکته‌های مورد تأکید تحریریه" /></label>
-          <label className="check image-option"><input type="checkbox" checked={generateImage} disabled={generation.isPending}
-            onChange={event => setGenerateImage(event.target.checked)} /><Image size={16} />تولید تصویر اصلی</label>
-          {Boolean(insufficient) && <p className="error-text">برای نگارش، دست‌کم یک گزارش دارای خلاصه یا متن انتخاب کنید.</p>}
-          {generation.isError && <p className="error-text">{generation.error.message}</p>}
-          <Button variant="primary" disabled={!status.data?.aiConfigured || !readyIds || Boolean(insufficient) || generation.isPending}
-            onClick={() => generation.mutate({ sourceIds: formIds, tone, length, instructions, draftId: search.draft, generateImage }, {
-              onSuccess: result => { setEdited(result); onNews({ view: 'generate', draft: result.id }); notify('نسخه تازه ذخیره شد'); },
-            })}><Sparkles size={16} />{generation.isPending ? 'در حال تولید…' : search.draft ? 'تولید نسخه جدید' : 'تولید پیش‌نویس'}</Button>
-        </div></Card>
-      </div>
-      <Card title="پیش‌نویس خبر" icon={<FilePenLine size={18} />} action={liveDraft && <Button variant="ghost" onClick={() => setHistory(true)}>تاریخچه نسخه‌ها</Button>}>
-        {generation.isPending && !value ? <Waiting /> : !value ? <Empty icon={<Sparkles size={24} />} title="پیش‌نویس اینجا نمایش داده می‌شود" description="منابع را انتخاب کنید و تولید پیش‌نویس را بزنید." /> :
-          <div className="draft-output">
-            <div className="callout"><CircleHelp size={17} />ادعاها، نقل‌قول‌ها و ارجاع‌ها را قبل از استفاده بررسی کنید.</div>
-            <label>تیتر<input value={value.headline} maxLength={400} onChange={event => setEdited({ ...value, headline: event.target.value })} /></label>
-            {liveDraft && <ImageEditor key={liveDraft.id} image={image} configured={Boolean(status.data?.aiConfigured)} />}
-            <label>لید<textarea rows={3} value={value.lead} maxLength={4000} onChange={event => setEdited({ ...value, lead: event.target.value })} /></label>
-            <label>متن خبر</label><Suspense fallback={<Waiting compact />}><DraftEditor body={value.body} change={body => setEdited(previous => ({ ...(previous ?? value), body }))} /></Suspense>
-            {liveDraft && <div className="draft-citations"><b>ارجاع‌های منبع</b>{value.citations.map(index => {
-              const source = liveDraft.sources[index - 1];
-              return source && <a key={index} href={source.url} target="_blank" rel="noreferrer"><Link2 size={14} />[{number(index)}] <span dir="auto">{source.title}</span></a>;
-            })}</div>}
-            {save.isError && <p className="error-text">{save.error.message}</p>}
-            <div className="dialog-actions">
-              <Button onClick={() => downloadText(value.headline, [value.headline, value.lead, value.body, ...(liveDraft ? value.citations.flatMap(index => liveDraft.sources[index - 1] ? ['[' + index + '] ' + liveDraft.sources[index - 1].url] : []) : [])].join('\n\n'))}><Download size={16} />دریافت متن</Button>
-              <Button disabled={!liveDraft} onClick={() => setPreview(true)}><Eye size={16} />پیش‌نمایش خبر</Button>
-              <Button variant="primary" disabled={!search.draft || !value.headline.trim() || !value.body.trim() || save.isPending} onClick={() =>
-                save.mutate({ headline: value.headline, lead: value.lead, body: value.body, citations: value.citations, image: image.metadata }, { onSuccess: () => notify('پیش‌نویس ذخیره شد') })}><Check size={16} />ذخیره ویرایش</Button>
-            </div>
-          </div>}
-      </Card>
-    </div>
-    <Modal open={picker} onOpenChange={setPicker} title="انتخاب گزارش‌ها">
-      <label className="picker-search"><Search size={16} /><input value={query} onChange={event => setQuery(event.target.value)} placeholder="جستجو در جریان خبر…" aria-label="جستجو در منابع انتخابی" /></label>
-      <div className="selection-checklist tall"><Result query={reports}>{data => data.items.map(report => <label key={report.id}><input type="checkbox" checked={formIds.includes(report.id)} onChange={() =>
-        setFormIds(values => values.includes(report.id) ? values.filter(id => id !== report.id) : [...values, report.id].slice(0, 12))} /><span dir="auto">{report.title}</span></label>)}</Result></div>
-      <div className="dialog-actions"><Button variant="primary" onClick={() => setPicker(false)}>تأیید انتخاب · {number(formIds.length)}</Button></div>
-    </Modal>
-    <Modal open={preview} onOpenChange={setPreview} title="پیش‌نمایش خبر">
-      {value && liveDraft && <ArticlePreview value={value} draft={liveDraft} image={image} />}
-    </Modal>
-    <Modal open={history} onOpenChange={setHistory} title="تاریخچه نسخه‌ها">
-      <div className="modal-list">{liveDraft && liveDraft.versions.map((version, index) => <details key={version.id}><summary>{number(liveDraft.versions.length - index)} · {datetime(version.createdAt)} · {version.content.headline}</summary>
-        <p dir="auto">{version.content.lead}</p><p dir="auto">{version.content.body}</p></details>)}</div>
     </Modal>
   </Page>;
 }

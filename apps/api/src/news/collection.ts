@@ -6,6 +6,7 @@ import { defaultKeywords, sources } from './catalog';
 import { canonicalUrl, CollectedReport, hostMatches, matchesTerms, normalize, parseRss, parseTelegram, parseTrends, similarity } from './content';
 import { Database, mode, reviewer } from './database';
 
+const wireKeywords = ['Iran', 'Tehran', 'Hormuz'];
 const interval = 5 * 60_000;
 const maxResponseBytes = 6_000_000;
 const client = new EnvHttpProxyAgent();
@@ -46,7 +47,7 @@ export class Collection implements OnApplicationBootstrap {
       const keywords = settings.keywords ?? defaultKeywords;
       await Promise.all(Array.from({ length: Math.min(5, queues.length) }, async () => {
         while (queues.length) {
-          for (const endpoint of queues.shift() ?? []) await this.collect(endpoint, keywords);
+          for (const endpoint of queues.shift() ?? []) await this.collect(endpoint, endpoint.source.kind === 'INTERNATIONAL' ? wireKeywords : keywords);
         }
       }));
     } catch (error) {

@@ -5,7 +5,7 @@ Read [HANDOFF.md](HANDOFF.md) first for the latest state and [README.md](README.
 ## User preferences
 
 - The audience is a Persian-speaking internal editorial team. Prioritize a polished RTL desktop and laptop experience, legible Persian text, and safe editing. Preserve original foreign-language headlines and proper direction for English and URLs.
-- Keep the shared application shell reusable. News is the first working module. Avoid expanding placeholder modules unless requested.
+- Keep the shared application shell reusable. News is a self-contained monitoring tool for a separate News team. Prioritize the nine-source newswire and a simple creation modal. Editorial management lives in another application. Leave unrelated modules unchanged unless requested.
 - Respect the requested phase. For thoughts or planning only, leave the code and Git history untouched. For implementation, finish and verify the change. Keep user updates concise.
 - Do not add an automatic AI label, badge, caption or watermark beside generated images. Captions and alternative text belong to the editor.
 

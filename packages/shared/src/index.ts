@@ -21,6 +21,7 @@ export interface NewsSource {
   color: string;
   enabled: boolean;
   endpoints?: EndpointStatus[];
+  activity?: { unread: number; today: number; latest: string | null; sections: string[] };
 }
 
 export interface Report {
@@ -97,3 +98,8 @@ export interface IntelRow { id: string; title: string; current: number; previous
 export interface Intel { trending: IntelRow[]; covered: IntelRow[]; emerging: IntelRow[]; breaking: Report[]; history: { label: string; count: number }[] }
 export interface DraftText { headline: string; lead: string; body: string; citations: number[] }
 export interface Draft extends DraftText { id: string; sources: Report[]; versions: { id: string; createdAt: string; content: DraftText }[]; updatedAt: string }
+export interface Suggestion { report: Report; reason: string }
+export interface ArchiveEntry extends DraftText {
+  id: string; updatedAt: string; sources: Report[]; revision: string | null;
+}
+export interface ArchivePage { items: ArchiveEntry[]; next: string | null }

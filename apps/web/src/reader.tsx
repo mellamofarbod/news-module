@@ -7,7 +7,7 @@ import { lazy, Suspense, useEffect, useState } from 'react';
 import type { NewsEvent, Report, ReportDetail } from '@newsroom/shared';
 import { useNewsMutation, useNewsQuery } from './api';
 import { Button, datetime, Empty, evidenceLabel, IconButton, Modal, number, Select, useWorkspace, Waiting } from './core';
-import { SourceMark } from './workspace';
+import { SourceMark, sourceName } from './source-navigation';
 
 type ReaderTab = 'text' | 'lineage' | 'compare' | 'revisions';
 const LineageGraph = lazy(() => import('./lineage-graph'));
@@ -34,7 +34,7 @@ function copyFromSelection(text: string) {
   }
 }
 
-async function clipboard(text: string, notify: (message: string) => void) {
+export async function clipboard(text: string, notify: (message: string) => void) {
   try {
     if (navigator.clipboard) await navigator.clipboard.writeText(text);
     else if (!copyFromSelection(text)) throw new Error('Clipboard unavailable');
@@ -50,7 +50,8 @@ export function ReportReader({ report, onEvent, onOpen, onGenerate, onState, sta
   stateError?: string; ai: boolean;
 }) {
   const [tab, setTab] = useState<ReaderTab>('text');
-  const [imageFailed, setImageFailed] = useState(false);
+  const [imageLoaded, setImageLoaded] = useState(false);
+  const composing = useWorkspace(state => Boolean(state.composition));
   const notify = useWorkspace(state => state.notify);
   const translate = useNewsMutation<{ translation: string }, undefined>('/reports/' + report.id + '/translate');
   const translation = translate.data?.translation ?? report.translation;
@@ -83,7 +84,7 @@ export function ReportReader({ report, onEvent, onOpen, onGenerate, onState, sta
       {tab === 'text' && <article className="article">
         <div className="article-meta">
           <SourceMark source={report.source} />
-          <div className="article-byline"><b dir="auto">{report.source.name}</b><span><Clock3 size={13} />{datetime(report.publishedAt)}{report.via !== 'RSS' && <> · <bdi>{report.via}</bdi></>}
+          <div className="article-byline"><b dir="auto">{sourceName(report.source)}</b><span><Clock3 size={13} />{datetime(report.publishedAt)}{report.via !== 'RSS' && <> · <bdi>{report.via}</bdi></>}
             {report.engagementViews !== null && report.engagementViews !== undefined && <><Eye size={13} />{number(report.engagementViews)} بازدید</>}</span></div>
           <div className="article-badges">{report.breaking && <span className="badge urgent"><Zap size={13} fill="currentColor" />فوری</span>}
             {report.sections.some(section => /^(economy|اقتصاد|اقتصادی)$/i.test(section)) && <span className="badge neutral">اقتصاد</span>}
@@ -96,17 +97,17 @@ export function ReportReader({ report, onEvent, onOpen, onGenerate, onState, sta
         <div className="article-links">
           {safeLink(report.url) && <a className="button button-default" href={report.url} target="_blank" rel="noreferrer">مشاهده منبع<ArrowUpLeft size={15} /></a>}
           {report.language !== 'fa' && !translation && <Button onClick={() => translate.mutate(undefined)} disabled={!ai || translate.isPending} title={ai ? undefined : 'ارائه‌دهنده هوش مصنوعی را در تنظیمات فعال کنید'}><Languages size={15} />{translate.isPending ? 'در حال ترجمه…' : 'ترجمه تیتر'}</Button>}
-          <Button variant="ghost" onClick={onGenerate}><Sparkles size={15} />نگارش از این خبر</Button>
+          <Button variant="ghost" onClick={onGenerate}><Sparkles size={15} />{composing ? 'افزودن به خبر در حال نگارش' : 'ایجاد خبر از این مطلب'}</Button>
         </div>
         {translate.isError && <p className="error-text">{translate.error.message}</p>}
-        {report.imageUrl && !imageFailed && <figure className="article-image"><img src={report.imageUrl} alt={report.demo ? 'نمای شهر تهران' : ''} onError={() => setImageFailed(true)} referrerPolicy="no-referrer" />
+        {report.imageUrl && <figure hidden={!imageLoaded} className="article-image"><img src={report.imageUrl} alt={report.demo ? 'نمای شهر تهران' : ''} onLoad={() => setImageLoaded(true)} onError={() => setImageLoaded(false)} referrerPolicy="no-referrer" />
           {report.demo && <figcaption>نمای تهران · <a href="https://commons.wikimedia.org/wiki/File:North_of_Tehran_Skyline_view.jpg" target="_blank" rel="noreferrer">Ninara / Wikimedia Commons / CC BY-SA 3.0</a></figcaption>}</figure>}
         {report.access !== 'TEXT' && <div className="article-note"><FileText size={16} />{report.access === 'HEADLINE' ? 'این خوراک فقط تیتر را ارائه کرده است.' : 'این خوراک خلاصه مطلب را ارائه کرده است.'}</div>}
         {report.text && report.text !== report.summary && <div className="article-body" dir="auto">{report.text.split(/\n{2,}/).map((paragraph, index) => <p key={index}>{paragraph}</p>)}</div>}
         {report.forwardLabel && <div className="article-note"><Link2 size={17} /><span>{report.forwardLabel}</span>{report.forwardUrl && safeLink(report.forwardUrl) && <a href={report.forwardUrl} target="_blank" rel="noreferrer">پیوند بازنشر <ExternalLink size={13} /></a>}</div>}
         {report.media.filter(url => url !== report.imageUrl && safeLink(url)).length > 0 && <div className="article-media"><b>رسانه‌های پیوست</b>{report.media.filter(url => url !== report.imageUrl && safeLink(url)).map((url, index) => <a key={url} href={url} target="_blank" rel="noreferrer">پیوست {number(index + 1)} <ExternalLink size={13} /></a>)}</div>}
         <div className="article-facts"><span>دریافت در اتاق خبر</span><b>{datetime(report.observedAt)}</b></div>
-        {report.event && <section className="related"><div className="section-title"><h3>رویداد مرتبط</h3><Button variant="ghost" onClick={() => onEvent(report.event!.id)}>مشاهده رویداد<ArrowLeft size={15} /></Button></div>
+        {report.event && report.event.count > 1 && <section className="related"><div className="section-title"><h3>رویداد مرتبط</h3><Button variant="ghost" onClick={() => onEvent(report.event!.id)}>مشاهده رویداد<ArrowLeft size={15} /></Button></div>
           <button className="related-event" onClick={() => onEvent(report.event!.id)}><span className="event-icon"><Network size={19} /></span><span><b dir="auto">{report.event.title}</b><small>{number(report.event.count)} مطلب از {number(report.event.sources)} منبع</small></span><ArrowLeft size={17} /></button>
         </section>}
       </article>}

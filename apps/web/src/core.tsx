@@ -17,7 +17,14 @@ export const labelKind: Record<string, string> = { LOCAL: 'رسانه‌های �
 export const labelRegion: Record<string, string> = { IR: 'ایران', US: 'آمریکا', GB: 'بریتانیا', AE: 'امارات' };
 export const evidenceLabel: Record<string, string> = { ATTRIBUTION: 'ارجاع مستقیم', FORWARD: 'بازنشر تلگرام', SIMILARITY: 'شباهت متنی', EDITOR: 'انتخاب تحریریه' };
 
+export interface Composition { draft?: string; ids: string[]; minimized: boolean; preview?: boolean }
 type WorkspaceState = {
+  reading?: string;
+  setReading: (id?: string) => void;
+  composition?: Composition;
+  compose: (ids?: string[], draft?: string, preview?: boolean) => void;
+  minimize: (minimized: boolean) => void;
+  closeMaker: () => void;
   preferences: Preferences; update: (value: Partial<Preferences>) => void;
   selection: string[]; toggleSelection: (id: string) => void; setSelection: (ids: string[]) => void;
   toast: string; notify: (value: string) => void; focus: boolean; toggleFocus: () => void;
@@ -27,6 +34,18 @@ export const useWorkspace = create<WorkspaceState>()(persist(set => ({
   preferences: { density: 'comfortable', feedWidth: 372, navCollapsed: false,
     imageModel: 'flare', imageStyle: 'editorial', imageRatio: 'wide' },
   update: value => set(state => ({ preferences: { ...state.preferences, ...value } })),
+  setReading: reading => set({ reading }),
+  compose: (ids, draft, preview) => set(state => {
+    const current = state.composition;
+    if (current) {
+      if (draft && draft !== current.draft) return { toast: 'ابتدا خبر باز را ذخیره کنید و ببندید.' };
+      return { composition: { ...current, minimized: false, ids: ids ?? [] } };
+    }
+    const selected = ids ?? (state.selection.length ? state.selection : state.reading ? [state.reading] : []);
+    return { composition: { ids: selected.slice(0, 12), draft, minimized: false, preview } };
+  }),
+  minimize: minimized => set(state => ({ composition: state.composition && { ...state.composition, minimized, ids: [] } })),
+  closeMaker: () => set({ composition: undefined, selection: [] }),
   selection: [],
   toggleSelection: id => set(state => ({ selection: state.selection.includes(id) ? state.selection.filter(item => item !== id) : [...state.selection, id].slice(0, 12) })),
   setSelection: selection => set({ selection }),
@@ -64,13 +83,13 @@ export function Failure({ error, retry }: { error?: Error | null; retry?: () => 
     action={retry && <Button onClick={() => void retry()}>تلاش دوباره</Button>} />;
 }
 
-export function Modal({ open, onOpenChange, title, description, children }: {
-  open: boolean; onOpenChange: (open: boolean) => void; title: string; description?: string; children: ReactNode;
+export function Modal({ open, onOpenChange, title, description, children, actions }: {
+  open: boolean; onOpenChange: (open: boolean) => void; title: string; description?: string; children: ReactNode; actions?: ReactNode;
 }) {
   return <Dialog.Root open={open} onOpenChange={onOpenChange}><Dialog.Portal>
     <Dialog.Overlay className="dialog-overlay" />
     <Dialog.Content dir="rtl" className="dialog-content" {...(!description ? { 'aria-describedby': undefined } : {})}>
-      <div className="dialog-heading"><Dialog.Title>{title}</Dialog.Title><Dialog.Close asChild><IconButton label="بستن"><X size={18} /></IconButton></Dialog.Close></div>
+      <div className="dialog-heading"><Dialog.Title>{title}</Dialog.Title>{actions}<Dialog.Close asChild><IconButton label="بستن"><X size={18} /></IconButton></Dialog.Close></div>
       {description && <Dialog.Description>{description}</Dialog.Description>}
       {children}
     </Dialog.Content>

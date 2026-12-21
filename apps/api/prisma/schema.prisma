@@ -49,6 +49,7 @@ model Report {
   summary        String       @default("")
   text           String       @default("")
   searchable     String
+  wireEligible   Boolean      @default(dbgenerated())
   imageUrl       String?
   media          String[]
   publishedAt    DateTime?

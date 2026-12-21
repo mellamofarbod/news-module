@@ -89,7 +89,7 @@ export function ImageEditor({ image, configured }: { image: ImageState; configur
   </section>;
 }
 
-export function ArticlePreview({ value, draft, image }: { value: DraftText; draft: Draft; image: ImageState }) {
+export function ArticlePreview({ value, draft, image }: { value: DraftText; draft: Pick<Draft, 'sources'>; image: ImageState }) {
   return <article className="article-preview" dir="rtl">
     <h1 dir="auto">{value.headline}</h1>
     {(image.src || image.data?.status === 'pending') && <figure>
@@ -98,10 +98,10 @@ export function ArticlePreview({ value, draft, image }: { value: DraftText; draf
     </figure>}
     {value.lead && <p className="preview-lead" dir="auto">{value.lead}</p>}
     {value.body.split(/\n{2,}/).map((paragraph, i) => <p dir="auto" key={i}>{paragraph}</p>)}
-    <footer className="draft-citations"><b>منابع</b>{value.citations.map(index => {
+    {value.citations.length > 0 && <footer className="draft-citations"><b>منابع</b>{value.citations.map(index => {
       const source = draft.sources[index - 1];
       return source && <a key={index} href={source.url} target="_blank" rel="noreferrer">
         [{number(index)}] <span dir="auto">{source.title}</span></a>;
-    })}</footer>
+    })}</footer>}
   </article>;
 }

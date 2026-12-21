@@ -31,6 +31,16 @@ Keep an existing private `apps/api/.env` when repeating setup. Open [the newsroo
 
 The initial collection starts with the API. The News feed exposes a manual update and displays a banner when new reports can be loaded. Open **مدیریت منابع** for individual feed status. Direct RSS, public Telegram previews, Google News and Google Trends have different coverage and may change independently. Google News records carry their publisher attribution and link. Telegram previews offer a recent public window. The collector stores available text and metadata and links back to the publisher.
 
+## Working in News
+
+Open **اخبار روز** for a rolling newswire with Tehran date dividers. The source sidebar groups IRNA, ISNA, Tasnim, two Telegram channels and four international publishers. Click a group name to filter and its chevron to collapse. Each count shows unread reports. Hover over a source or open **وضعیت منبع** to distinguish the last successful check from the latest publication. A successful check covers only what the public feed exposes.
+
+**تازه‌ترین** lists individual reports. **گروه‌بندی** shows up to 80 recent event groups under the same filters. Open a Telegram source for its message timeline. The four international publishers require a whole-word match for Iran, Tehran or Hormuz in the headline or summary. **ابزارهای بیشتر** keeps broader Google discovery, Trends, Intel, watches, saved searches, source groups and manual entry available separately.
+
+Select up to twelve reports or open an item and choose **ایجاد خبر**. The news maker suggests related coverage without calling AI. Write directly or explicitly choose **تولید با هوش مصنوعی**. Minimize the window to gather more sources. Save before refreshing or leaving the browser because unsaved work lives in the open tab. **اخبار تولیدشده** is the searchable archive for editing, previewing, copying, downloading and deleting saved articles.
+
+Existing local installs need `npm run db:migrate` and `npm run db:generate` before restarting development servers. The migration adds a computed PostgreSQL column that filters existing international coverage without deleting reports or breaking saved citations.
+
 ## AI and demo mode
 
 Fill in `AI_BASE_URL`, `AI_API_KEY`, and `AI_MODEL` in `apps/api/.env`, then restart the API. Use the provider’s OpenAI-compatible base URL, commonly ending in `/v1`. The backend uses the Responses API and supports both JSON and server-sent events. In the default `AI_API_STYLE=auto` mode, it tries Chat Completions if the Responses endpoint is unavailable. Set `AI_API_STYLE=chat` for a Chat Completions-only provider. Generation sends the selected reports to the provider. The UI shows a configuration notice until all three settings are present.

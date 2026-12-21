@@ -6,6 +6,7 @@ import type { FeedFilters, NewsTab } from '@newsroom/shared';
 import 'vazirmatn/Vazirmatn-Variable-font-face.css';
 import '@xyflow/react/dist/style.css';
 import './styles.css';
+import './news.css';
 import { Newsroom } from './shell';
 
 export interface WorkspaceSearch extends FeedFilters {

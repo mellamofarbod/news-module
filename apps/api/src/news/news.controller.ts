@@ -86,7 +86,12 @@ class ImageMetadata {
   @ApiProperty() @IsString() @MaxLength(500) caption!: string;
   @ApiProperty() @IsString() @MaxLength(500) alt!: string;
 }
+class ArchiveQuery {
+  @ApiPropertyOptional() @IsOptional() @IsString() @MaxLength(200) q?: string;
+  @ApiPropertyOptional() @IsOptional() @IsString() @MaxLength(160) cursor?: string;
+}
 class DraftBody {
+  @ApiPropertyOptional({ type: [String] }) @IsOptional() @IsArray() @ArrayMaxSize(12) @IsString({ each: true }) sourceIds?: string[];
   @ApiPropertyOptional({ type: ImageMetadata }) @IsOptional() @IsObject() @ValidateNested() @Type(() => ImageMetadata) image?: ImageMetadata;
   @ApiProperty() @IsString() @MinLength(1) @MaxLength(400) headline!: string;
   @ApiProperty() @IsString() @MaxLength(4_000) lead!: string;
@@ -128,7 +133,11 @@ export class NewsController {
   @Patch('reports/:id') state(@Param('id') id: string, @Body() body: StateBody) { return this.news.state(id, body); }
   @Post('reports/:id/translate') translate(@Param('id') id: string) { return this.ai.translate(id); }
 
-  @Get('events') events(@Query('q') q?: string) { return this.news.events(typeof q === 'string' ? q.slice(0, 200) : undefined); }
+  @Get('events') events(@Query() query: FeedQuery) { return this.news.events(query); }
+  @Get('events/:id/coverage') coverage(@Param('id') id: string, @Query() query: FeedQuery) { return this.news.event(id, query); }
+  @Get('suggestions') suggestions(@Query('ids') ids: string) {
+    return this.news.suggestions(typeof ids === 'string' ? ids.slice(0, 2100).split(',').filter(Boolean).slice(0, 12) : []);
+  }
   @Get('events/:id') event(@Param('id') id: string) { return this.news.event(id); }
   @Post('events') correct(@Body() body: EventBody) { return this.news.correctEvent(title(body.title), body.reportIds, body.eventId, body.mergeIds); }
   @Get('intel') intel(@Query() query: IntelQuery) { return this.news.intel(query.hours); }
@@ -178,6 +187,9 @@ export class NewsController {
     return { id };
   }
 
+  @Get('archive') archive(@Query() query: ArchiveQuery) { return this.ai.archive(query.q, query.cursor); }
+  @Post('drafts') createDraft(@Body() body: DraftBody) { return this.ai.save(undefined, body); }
+  @Delete('drafts/:id') removeDraft(@Param('id') id: string) { return this.ai.remove(id); }
   @Get('drafts') drafts() { return this.ai.list(); }
   @Get('drafts/:id/image') draftImage(@Param('id') id: string) { return this.images.status(id); }
   @Post('drafts/:id/image') renderImage(@Param('id') id: string, @Body() body: ImageRequest) {

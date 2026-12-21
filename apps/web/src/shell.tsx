@@ -1,15 +1,13 @@
-import {
-  Activity, Bell, Bookmark, ChevronDown, ChevronLeft, CircleDot, Command, Database, FilePenLine, Files, Globe2, LayoutDashboard,
-  ListFilter, ListOrdered, Network, Newspaper, PanelRightClose, PanelRightOpen, Plus, Radio, Search, Settings, Sparkles, Tv,
-  FolderOpen, CircleHelp, Zap, X, Clock3, Signal,
-} from 'lucide-react';
+import { Activity, Bell, Bookmark, ChevronDown, ChevronLeft, Command, FilePenLine, Files, Globe2, LayoutDashboard, ListFilter, ListOrdered, Newspaper, PanelRightClose, PanelRightOpen, Plus, Radio, Search, Settings, Tv, FolderOpen, CircleHelp, Clock3 } from 'lucide-react';
 import { lazy, Suspense, useEffect, useRef, useState } from 'react';
 import type { Alert, NewsSource, NewsTab } from '@newsroom/shared';
 import { useNewsMutation, useNewsQuery, useStatus } from './api';
 import { Button, dateLabel, datetime, Empty, IconButton, Modal, number, time, Toast, useWorkspace, Waiting } from './core';
 import type { WorkspaceSearch } from './main';
 import { ManualModal, NewsWorkspace } from './workspace';
-const DraftWorkspace = lazy(() => import('./views').then(module => ({ default: module.DraftWorkspace })));
+import { SourceNavigation } from './source-navigation';
+const NewsMaker = lazy(() => import('./news-maker'));
+const Archive = lazy(() => import('./news-maker').then(m => ({ default: m.Archive })));
 const IntelWorkspace = lazy(() => import('./views').then(module => ({ default: module.IntelWorkspace })));
 const Management = lazy(() => import('./views').then(module => ({ default: module.Management })));
 const WorldWorkspace = lazy(() => import('./views').then(module => ({ default: module.WorldWorkspace })));
@@ -27,9 +25,9 @@ const modules = [
 ];
 const possibleViews: NewsTab[] = ['feed', 'events', 'breaking', 'unread', 'bookmarks', 'intel', 'world', 'discovery', 'watches', 'saved', 'sources', 'groups', 'generate', 'drafts'];
 const viewLabels: Record<NewsTab, string> = {
-  feed: 'همه مطالب', events: 'رویدادها', breaking: 'اخبار فوری', unread: 'خوانده‌نشده‌ها', bookmarks: 'نشان‌شده‌ها',
+  feed: 'اخبار روز', events: 'رویدادها', breaking: 'اخبار فوری', unread: 'خوانده‌نشده‌ها', bookmarks: 'ذخیره‌شده‌ها',
   intel: 'رصد هوشمند', world: 'نمای جهان', discovery: 'ایران در جهان', watches: 'تحت نظر', saved: 'جستجوهای ذخیره‌شده',
-  sources: 'مدیریت منابع', groups: 'گروه‌های منابع', generate: 'نگارش هوشمند', drafts: 'پیش‌نویس‌ها',
+  sources: 'مدیریت منابع', groups: 'گروه‌های منابع', generate: 'نگارش هوشمند', drafts: 'اخبار تولیدشده',
 };
 
 function Header({ module, view, go, search }: { module: string; view: NewsTab; go: Navigate; search: WorkspaceSearch }) {
@@ -45,6 +43,7 @@ function Header({ module, view, go, search }: { module: string; view: NewsTab; g
   useEffect(() => {
     const tick = window.setInterval(() => setNow(new Date()), 15_000);
     const shortcut = (event: KeyboardEvent) => {
+      if (document.querySelector('[role=dialog]')) return;
       if ((event.ctrlKey || event.metaKey) && event.code === 'KeyK') {
         event.preventDefault();
         setOpenSearch(value => !value);
@@ -104,18 +103,34 @@ export function Newsroom({ module, search, go }: { module: string; search: Works
   const preferenceQuery = useNewsQuery<Partial<typeof preferences>>('/preferences');
   const loadedPreference = useRef(false);
   const [showHelp, setShowHelp] = useState(false);
-  const [sourceMenu, setSourceMenu] = useState(false);
+  const composition = useWorkspace(state => state.composition);
+  const compose = useWorkspace(state => state.compose);
+  const [toolsOpen, setToolsOpen] = useState(false);
   const [mobileNav, setMobileNav] = useState(false);
   const [createReport, setCreateReport] = useState(false);
-  const view = possibleViews.includes(search.view!) ? search.view! : 'feed';
+  const view = possibleViews.includes(search.view!) && search.view !== 'generate' ? search.view! : 'feed';
+  useEffect(() => {
+    if (module === 'news' && (search.view === 'generate' || search.draft) && !useWorkspace.getState().composition) {
+      compose([], search.draft);
+    }
+  }, [module, search.draft, search.view, compose]);
+  useEffect(() => {
+    if (!toolsOpen) return;
+    const dismiss = (event: Event) => {
+      if (!(event.target instanceof Element && event.target.closest('.wire-options'))) setToolsOpen(false);
+    };
+    const key = (event: KeyboardEvent) => { if (event.key === 'Escape') setToolsOpen(false); };
+    document.addEventListener('pointerdown', dismiss);
+    document.addEventListener('keydown', key);
+    return () => { document.removeEventListener('pointerdown', dismiss); document.removeEventListener('keydown', key); };
+  }, [toolsOpen]);
   const current = modules.find(item => item.id === module);
   const onNews = (next: WorkspaceSearch, replace = false) => go('news', next, replace);
   const open = (next: NewsTab, filters: WorkspaceSearch = {}) => {
     setMobileNav(false);
     onNews({ view: next === 'feed' ? undefined : next, ...filters });
   };
-  const readiness = status.data?.mode === 'demo' ? 'محیط نمایشی' : status.data?.lastSuccess ? 'پایش فعال' : 'در انتظار دریافت';
-  const choose = (next: NewsTab) => open(next);
+  const choose = (next: NewsTab) => { setToolsOpen(false); open(next); };
 
   useEffect(() => {
     if (!loadedPreference.current && preferenceQuery.data) {
@@ -127,7 +142,7 @@ export function Newsroom({ module, search, go }: { module: string; search: Works
   const changePreferences = (patch: Partial<typeof preferences>) => { update(patch); savePreferences.mutate(patch); };
 
   function navLink(next: NewsTab, Icon: typeof Newspaper, count?: number) {
-    const active = view === next && !(next === 'feed' && (search.kind || search.source));
+    const active = next === 'feed' ? ['feed', 'events', 'unread', 'breaking'].includes(view) && !search.kind && !search.source && !search.group && search.flag !== 'bookmarks' : view === next || (next === 'bookmarks' && search.flag === 'bookmarks');
     return <button key={next} className={'sub-link ' + (active ? 'active' : '')} onClick={() => choose(next)} aria-current={active ? 'page' : undefined}>
       <Icon size={17} /><span>{viewLabels[next]}</span>{count !== undefined && count > 0 && <small>{number(count)}</small>}
     </button>;
@@ -149,32 +164,31 @@ export function Newsroom({ module, search, go }: { module: string; search: Works
       <Header module={module} view={view} search={search} go={go} />
       <div className="shell-body">
         {module === 'news' && (!preferences.navCollapsed || mobileNav) && <aside className={'news-nav ' + (mobileNav ? 'phone-nav-visible ' : '') + (preferences.navCollapsed ? 'nav-desktop-collapsed' : '')} aria-label="ناوبری بخش اخبار">
-          <div className="news-nav-heading"><div><h1>میز خبر</h1><span>رصد و تحریریه</span></div>
+          <div className="news-nav-heading"><h1>اخبار</h1>
             <IconButton label="جمع‌کردن ناوبری اخبار" onClick={() => mobileNav ? setMobileNav(false) : changePreferences({ navCollapsed: true })}><PanelRightClose size={17} /></IconButton>
           </div>
-          <Button variant="primary" className="new-report" onClick={() => { setMobileNav(false); setCreateReport(true); }}><Plus size={17} />ثبت مطلب</Button>
+          <Button variant="primary" className="new-report" onClick={() => { setMobileNav(false); compose(); }}>
+            <Plus size={17} />{composition ? 'ادامه نگارش' : 'ایجاد خبر'}
+          </Button>
           <div className="nav-scroll">
-            <div className="sub-group"><div className="sub-caption">جریان خبر</div>
-              {navLink('feed', Newspaper, status.data?.counts.news)}
-              {navLink('events', Network)}
-              {navLink('breaking', Zap, status.data?.counts.breaking)}
-              {navLink('unread', CircleDot, status.data?.counts.unread)}
+            {navLink('feed', Newspaper, status.data?.counts.unread)}
+            <SourceNavigation sources={sourceQuery.data ?? []} search={search} open={filters => open('feed', filters)} />
+            {sourceQuery.isError && <Button onClick={() => void sourceQuery.refetch()}>دریافت دوباره منابع</Button>}
+            <div className="sub-group wire-personal">
               {navLink('bookmarks', Bookmark, status.data?.counts.bookmarks)}
+              {navLink('drafts', FilePenLine)}
             </div>
-            <div className="sub-group"><div className="sub-caption">رصد و تحلیل</div>
-              {navLink('intel', Activity)}{navLink('world', Globe2)}{navLink('discovery', Radio)}{navLink('watches', Bell)}{navLink('saved', ListFilter)}
-            </div>
-            <div className="sub-group">
-              <button className="sub-caption source-caption" onClick={() => setSourceMenu(value => !value)} aria-expanded={sourceMenu}>منابع خبر<ChevronDown size={14} className={sourceMenu ? 'rotate' : ''} /></button>
-              {sourceMenu && <div className="source-shortcuts">
-                {([['LOCAL', 'رسانه‌های داخلی'], ['SOCIAL', 'شبکه‌های اجتماعی'], ['INTERNATIONAL', 'رسانه‌های خارجی']] as const).map(([kind, label]) => <button key={kind} className={'sub-link ' + (search.kind === kind ? 'active' : '')} onClick={() => open('feed', { kind })}><span>{label}</span></button>)}
-                {navLink('groups', Files)}
-              </div>}
-              {navLink('sources', Database)}
-            </div>
-            <div className="sub-group"><div className="sub-caption">تولید محتوا</div>{navLink('generate', Sparkles)}{navLink('drafts', FilePenLine)}</div>
           </div>
-          <div className="nav-footer"><span className="live-orb"><Signal size={13} /></span><div><b>{readiness}</b><small>{status.data?.lastSuccess ? 'آخرین دریافت ' + time(status.data.lastSuccess) : 'میز خبر تحریریه'}</small></div></div>
+          <div className="wire-options">
+            <button className="sub-link" aria-expanded={toolsOpen} onClick={() => setToolsOpen(!toolsOpen)}><Files size={16} />ابزارهای بیشتر<ChevronDown size={14} /></button>
+            {toolsOpen && <div className="wire-tools">
+              <button className="sub-link" onClick={() => { setMobileNav(false); setToolsOpen(false); setCreateReport(true); }}><Plus size={16} />ثبت مطلب</button>
+              <button className="sub-link" onClick={() => { setToolsOpen(false); open('feed', { source: 'manual' }); }}><FilePenLine size={16} />مطالب دستی</button>
+              {navLink('intel', Activity)}{navLink('world', Globe2)}{navLink('discovery', Radio)}
+              {navLink('watches', Bell)}{navLink('saved', ListFilter)}{navLink('groups', Files)}
+            </div>}
+            {navLink('sources', Settings)}
+          </div>
         </aside>}
         <main className="main-workspace">
           {module === 'news' && preferences.navCollapsed && <IconButton className="expand-nav" label="بازکردن ناوبری اخبار" onClick={() => changePreferences({ navCollapsed: false })}><PanelRightOpen size={20} /></IconButton>}
@@ -184,8 +198,8 @@ export function Newsroom({ module, search, go }: { module: string; search: Works
             ? <IntelWorkspace onNews={onNews} />
             : view === 'world' || view === 'discovery'
               ? <WorldWorkspace key={view} view={view} search={search} onNews={onNews} />
-              : view === 'generate' || view === 'drafts'
-                ? <DraftWorkspace key={view} view={view} search={search} onNews={onNews} />
+              : view === 'drafts'
+                ? <Archive />
                 : ['sources', 'saved', 'groups', 'watches'].includes(view)
                   ? <Management key={view} view={view} sources={sourceQuery.data ?? []} search={search} onNews={onNews} />
                   : <NewsWorkspace view={view} search={search} onNews={onNews} sources={sourceQuery.data ?? []} changePreferences={changePreferences} />)}
@@ -196,7 +210,9 @@ export function Newsroom({ module, search, go }: { module: string; search: Works
         </main>
       </div>
     </div>
-    <ManualModal open={createReport} close={() => setCreateReport(false)} sources={sourceQuery.data ?? []} complete={report => onNews({ report })} />
+    {composition && <Suspense fallback={<Waiting compact />}><NewsMaker session={composition} visible={module === 'news'}
+      sync={draft => { if (module === 'news') onNews({ ...search, view: search.view === 'generate' ? undefined : search.view, draft }, true); }} /></Suspense>}
+    <ManualModal open={createReport} close={() => setCreateReport(false)} sources={sourceQuery.data ?? []} complete={report => onNews({ report, source: 'manual' })} />
     <Modal open={showHelp} onOpenChange={setShowHelp} title="میانبرهای میز خبر">
       <dl className="shortcut-list"><div><dt>جستجوی اتاق خبر</dt><dd dir="ltr">Ctrl / ⌘ + K</dd></div><div><dt>جستجو در جریان خبر</dt><dd>/</dd></div>
         <div><dt>مطلب بعدی یا قبلی</dt><dd dir="ltr">J / K</dd></div><div><dt>نشان‌کردن مطلب</dt><dd>B</dd></div>

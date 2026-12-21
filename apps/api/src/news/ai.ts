@@ -41,6 +41,31 @@ export class NewsAI {
     return Promise.all(rows.map(row => this.get(row.id)));
   }
 
+  async archive(q = '', cursor?: string) {
+    const rows = await this.db.draft.findMany({
+      where: { mode, userId: reviewer, ...(q.trim() ? {
+        OR: ['headline', 'lead', 'body'].map(key => ({ content: { path: [key], string_contains: q.trim() } })),
+      } : {}) },
+      orderBy: [{ updatedAt: 'desc' }, { id: 'desc' }], take: 21,
+      ...(cursor ? { cursor: { id: cursor }, skip: 1 } : {}),
+      include: { image: { select: { revision: true } } },
+    });
+    const page = rows.slice(0, 20);
+    const reports = new Map((await this.news.reports(page.flatMap(row => row.sourceIds))).map(r => [r.id, r]));
+    const items = page.map(row => ({
+      id: row.id, ...(row.content as unknown as DraftText), updatedAt: row.updatedAt.toISOString(),
+      revision: row.image?.revision ?? null,
+      sources: row.sourceIds.flatMap(id => reports.has(id) ? [{ ...reports.get(id)!, text: '' }] : []),
+    }));
+    return { items, next: rows.length > 20 ? items.at(-1)!.id : null };
+  }
+
+  async remove(id: string) {
+    const result = await this.db.draft.deleteMany({ where: { id, mode, userId: reviewer } });
+    if (!result.count) throw new NotFoundException('خبر پیدا نشد');
+    return { id };
+  }
+
   async get(id: string) {
     const row = await this.db.draft.findFirst({ where: { id, mode, userId: reviewer }, include: { versions: { orderBy: { createdAt: 'desc' } } } });
     if (!row) throw new NotFoundException('پیش‌نویس پیدا نشد');
@@ -81,19 +106,26 @@ export class NewsAI {
     return this.get(row.id);
   }
 
-  async save(id: string, input: DraftText & { image?: { revision: string; caption: string; alt: string } }) {
-    const draft = await this.get(id);
-    const { image, ...content } = input;
-    const data = { ...content, citations: draft.citations };
-    await this.db.$transaction(async tx => {
-      await tx.draft.update({ where: { id }, data: { content: data, versions: { create: { content: { ...data, sourceIds: draft.sources.map(source => source.id) } } } } });
+  async save(id: string | undefined, input: DraftText & { sourceIds?: string[]; image?: { revision: string; caption: string; alt: string } }) {
+    const draft = id ? await this.get(id) : null;
+    const sourceIds = [...new Set(input.sourceIds ?? draft?.sources.map(r => r.id) ?? [])];
+    if ((await this.news.reports(sourceIds)).length !== sourceIds.length) throw new BadRequestException('منبع در دسترس نیست');
+    const data = draftContent(input, sourceIds.length);
+    if (!data.headline || !data.body) throw new BadRequestException('تیتر و متن خبر را وارد کنید.');
+    const versions = { create: { content: { ...data, sourceIds } } };
+    const savedId = await this.db.$transaction(async tx => {
+      const row = id
+        ? await tx.draft.update({ where: { id }, data: { content: { ...data }, sourceIds, versions } })
+        : await tx.draft.create({ data: { mode, userId: reviewer, content: { ...data }, sourceIds, versions } });
+      const image = input.image;
       if (image) {
         const result = await tx.draftImage.updateMany({
-          where: { draftId: id, revision: image.revision }, data: { caption: image.caption, alt: image.alt },
+          where: { draftId: row.id, revision: image.revision }, data: { caption: image.caption, alt: image.alt },
         });
         if (!result.count) throw new ConflictException('تصویر تغییر کرده است. تصویر جدید را بررسی کنید.');
       }
+      return row.id;
     });
-    return this.get(id);
+    return this.get(savedId);
   }
 }

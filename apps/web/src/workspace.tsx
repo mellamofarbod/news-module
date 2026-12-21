@@ -1,22 +1,23 @@
-import {
-  ArrowDown, ArrowLeft, ArrowUpLeft, Bookmark, Check, ChevronDown, CircleDot, Columns2, ExternalLink, Filter,
-  Globe2, LayoutList, Maximize2, Minimize2, Network, Newspaper, Plus, RefreshCw, Search, Sparkles, Timer, X, Zap,
-} from 'lucide-react';
+import { ArrowDown, ArrowLeft, ArrowUpLeft, Bookmark, Check, ChevronDown, Filter, LayoutList, Maximize2, Minimize2, Network, Newspaper, Plus, RefreshCw, Search, X, Zap } from 'lucide-react';
 import { useInfiniteQuery, useQueryClient } from '@tanstack/react-query';
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { Fragment, useEffect, useMemo, useRef, useState } from 'react';
 import type { FeedFilters, NewsEvent, NewsSource, NewsTab, Preferences, Report, ReportDetail, ReportPage } from '@newsroom/shared';
 import { api, useNewsMutation, useNewsQuery, useStatus, withQuery } from './api';
-import { Button, datetime, Empty, Failure, IconButton, Modal, number, Select, time, useWorkspace, Waiting } from './core';
+import { Button, dateLabel, datetime, Empty, Failure, IconButton, Modal, number, Select, time, useWorkspace, Waiting } from './core';
 import type { WorkspaceSearch } from './main';
+import { categories, health, HealthDetails, sourceName, SourceMark } from './source-navigation';
+import { ChannelMessage } from './telegram';
+export { SourceMark } from './source-navigation';
 import { EventView, ReportReader } from './reader';
 
 export type OnNews = (search: WorkspaceSearch, replace?: boolean) => void;
-export const sortLabels = { feed: 'همه مطالب', events: 'رویدادها', breaking: 'اخبار فوری', unread: 'خوانده‌نشده‌ها', bookmarks: 'نشان‌شده‌ها' };
+export const sortLabels = { feed: 'اخبار روز', events: 'رویدادها', breaking: 'اخبار فوری', unread: 'خوانده‌نشده‌ها', bookmarks: 'ذخیره‌شده‌ها' };
 const stopShortcuts = (element: EventTarget | null) => element instanceof HTMLElement && Boolean(element.closest('input,textarea,select,[contenteditable=true],[role=dialog]'));
 
-export function SourceMark({ source, size = 'normal' }: { source: NewsSource; size?: 'normal' | 'small' }) {
-  const letters: Record<string, string> = { irna: 'ای', isna: 'اِ', tasnim: 'ت', ecoiran: 'اک', journalists: 'ب', bloomberg: 'B', economist: 'E', cnbc: 'C', reuters: 'R' };
-  return <span className={'source-mark source-' + source.color + ' source-size-' + size} aria-hidden="true">{letters[source.id] ?? source.name.slice(0, 1)}</span>;
+function DateDivider({ item, previous }: { item: Report; previous?: Report }) {
+  const day = dateLabel(item.sortAt);
+  if (previous && day === dateLabel(previous.sortAt)) return null;
+  return <div className="wire-day">{day === dateLabel(new Date()) ? 'امروز · ' : ''}{day}</div>;
 }
 
 export function FeedItem({ report, active, open, select, selected, bookmark, compact = false }: {
@@ -26,7 +27,7 @@ export function FeedItem({ report, active, open, select, selected, bookmark, com
   return <div className={['feed-item', active ? 'selected' : '', compact ? 'compact' : '', report.read ? 'has-read' : ''].join(' ')}>
     <button className="feed-item-open" onClick={open} aria-current={active ? 'true' : undefined}>
       <span className="feed-meta">
-        <SourceMark source={report.source} size="small" /><span className="feed-source" dir="auto">{report.source.name}</span>
+        <SourceMark source={report.source} size="small" /><span className="feed-source" dir="auto">{sourceName(report.source)}</span>
         {report.breaking && <span className="badge urgent"><Zap size={11} fill="currentColor" />فوری</span>}
         <time dir="ltr" dateTime={report.publishedAt ?? report.observedAt} title={datetime(report.publishedAt ?? report.observedAt)}>{time(report.publishedAt ?? report.observedAt)}</time>
       </span>
@@ -34,6 +35,9 @@ export function FeedItem({ report, active, open, select, selected, bookmark, com
       {!compact && report.summary && <span className="feed-summary" dir="auto">{report.summary}</span>}
       <span className="feed-foot">
         {report.sections.some(section => /^(economy|اقتصاد|اقتصادی)$/i.test(section)) && <span className="small-label">اقتصاد</span>}
+        {report.source.kind === 'INTERNATIONAL' && ['Iran', 'Tehran', 'Hormuz'].filter(word =>
+          new RegExp('\\b' + word + '\\b', 'i').test(report.title + ' ' + report.summary)).map(word =>
+          <span key={word} className="small-label wire-keyword" dir="ltr">{word}</span>)}
         {report.language === 'en' && <span className="small-label" dir="ltr">EN</span>}
         {report.via === 'Google News' && <span className="small-label">Google News</span>}
         {report.source.kind === 'SOCIAL' && <span className="small-label">تلگرام</span>}
@@ -66,12 +70,24 @@ export function NewsWorkspace({ view, search, onNews, sources, changePreferences
   const [width, setWidth] = useState<number>();
   const preferences = useWorkspace(state => state.preferences);
   const selection = useWorkspace(state => state.selection);
-  const toggleSelection = useWorkspace(state => state.toggleSelection);
+  const toggle = useWorkspace(state => state.toggleSelection);
+  const toggleSelection = (id: string) => {
+    if (selection.length >= 12 && !selection.includes(id)) notify('حداکثر ۱۲ منبع انتخاب کنید');
+    else toggle(id);
+  };
   const setSelection = useWorkspace(state => state.setSelection);
   const notify = useWorkspace(state => state.notify);
   const focus = useWorkspace(state => state.focus);
   const toggleFocus = useWorkspace(state => state.toggleFocus);
+  const compose = useWorkspace(state => state.compose);
+  const setReading = useWorkspace(state => state.setReading);
+  const hasComposer = useWorkspace(state => Boolean(state.composition));
+  const currentSource = sources.find(s => s.id === search.source);
   const eventsMode = view === 'events';
+  const channel = !eventsMode && currentSource?.kind === 'SOCIAL' ? currentSource : undefined;
+  const sections = new Set((currentSource ? [currentSource] : sources.filter(s => !search.kind || s.kind === search.kind))
+    .flatMap(s => s.activity?.sections ?? []).filter(Boolean));
+  const category = categories.find(c => c.kind === search.kind);
   const flag = ['unread', 'bookmarks', 'breaking'].includes(view) ? view as FeedFilters['flag'] : search.flag;
   const filters: FeedFilters = useMemo(() => ({ flag, q: search.q, source: search.source, kind: search.kind, section: search.section,
     language: search.language, period: search.period, group: search.group }), [flag, search.q, search.source, search.kind, search.section, search.language, search.period, search.group]);
@@ -82,12 +98,22 @@ export function NewsWorkspace({ view, search, onNews, sources, changePreferences
     queryFn: ({ pageParam, signal }) => api<ReportPage>(withQuery('/reports', { ...filters, cursor: pageParam, until }), { signal }),
     getNextPageParam: page => page.next ?? undefined, refetchInterval: 30_000,
   });
-  const eventList = useNewsQuery<NewsEvent[]>(withQuery('/events', { q: search.q }), 'events/' + (search.q ?? ''), eventsMode, 45_000);
+  const eventList = useNewsQuery<NewsEvent[]>(withQuery('/events', filters), 'events/' + basePath, eventsMode, 45_000);
   const rows = fetchFeed.data?.pages.flatMap(page => page.items) ?? [];
   const currentEvent = search.event ?? (eventsMode ? eventList.data?.[0]?.id : undefined);
-  const selectedId = search.report ?? (!eventsMode && !search.event ? rows[0]?.id : undefined);
+  const selectedId = channel ? undefined : search.report ?? (!eventsMode && !search.event ? rows[0]?.id : undefined);
   const detail = useNewsQuery<ReportDetail>('/reports/' + selectedId, 'report/' + selectedId, Boolean(selectedId));
-  const eventQuery = useNewsQuery<NewsEvent>('/events/' + currentEvent, 'event/' + currentEvent, Boolean(currentEvent));
+  const eventPath = search.event && !eventList.isPending && !eventList.data?.some(event => event.id === currentEvent)
+    && !Object.values(filters).some(Boolean)
+    ? '/events/' + currentEvent : withQuery('/events/' + currentEvent + '/coverage', filters);
+  const eventQuery = useNewsQuery<NewsEvent>(eventPath, eventPath, Boolean(currentEvent && (!eventsMode || !eventList.isPending)));
+  useEffect(() => {
+    setReading(selectedId);
+    return () => setReading(undefined);
+  }, [selectedId, setReading]);
+  useEffect(() => {
+    if (channel && focus) toggleFocus();
+  }, [channel, focus, toggleFocus]);
   const patch = useNewsMutation<Report, { id: string; read?: boolean; bookmarked?: boolean; breaking?: boolean }>(
     value => '/reports/' + value.id, 'PATCH', ({ id: _id, ...value }) => value,
   );
@@ -97,7 +123,7 @@ export function NewsWorkspace({ view, search, onNews, sources, changePreferences
   const viewTitle = sortLabels[view as keyof typeof sortLabels] ?? 'همه مطالب';
 
   useEffect(() => { setInput(search.q ?? ''); }, [search.q]);
-  useEffect(() => { if (search.report || search.event) setPhoneReader(true); }, [search.report, search.event]);
+  useEffect(() => { setPhoneReader(Boolean(search.report || search.event)); }, [search.report, search.event]);
   useEffect(() => { setUntil(undefined); viewport.current?.scrollTo(0, 0); }, [basePath, eventsMode]);
   useEffect(() => {
     if (latest && !until) setUntil(latest);
@@ -128,12 +154,12 @@ export function NewsWorkspace({ view, search, onNews, sources, changePreferences
 
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
-      if (event.defaultPrevented || event.ctrlKey || event.metaKey || event.altKey || stopShortcuts(event.target)) return;
+      if (document.querySelector('[role=dialog]') || event.defaultPrevented || event.ctrlKey || event.metaKey || event.altKey || stopShortcuts(event.target)) return;
       const selected = detail.data;
       const index = rows.findIndex(row => row.id === selectedId);
       switch (event.code) {
         case 'Slash': event.preventDefault(); searchInput.current?.focus(); break;
-        case 'KeyJ': if (rows[index + 1]) { event.preventDefault(); openReport(rows[index + 1]); } break;
+        case 'KeyJ': if (!channel && rows[index + 1]) { event.preventDefault(); openReport(rows[index + 1]); } break;
         case 'KeyK': if (index > 0) { event.preventDefault(); openReport(rows[index - 1]); } break;
         case 'KeyB': if (selected) { event.preventDefault(); patch.mutate({ id: selected.id, bookmarked: !selected.bookmarked }); } break;
         case 'KeyM': if (selected) { event.preventDefault(); patch.mutate({ id: selected.id, read: !selected.read }); } break;
@@ -146,21 +172,28 @@ export function NewsWorkspace({ view, search, onNews, sources, changePreferences
   });
 
   return <div className={'news-workspace ' + (phoneReader ? 'phone-reader-open' : '')} ref={navigation}>
-    <section className="module-top">
+    <section className={'module-top ' + (!currentSource ? 'combined-wire' : '')}>
       <div className="module-head">
-        <div><div className="module-kicker"><span /> جریان خبر</div><h2>{search.kind === 'LOCAL' ? 'رسانه‌های داخلی' : search.kind === 'SOCIAL' ? 'شبکه‌های اجتماعی' : search.kind === 'INTERNATIONAL' ? 'رسانه‌های خارجی' : viewTitle}</h2></div>
+        <div className="wire-title">
+          {currentSource && <SourceMark source={currentSource} />}
+          <div><h2 dir="auto">{currentSource ? sourceName(currentSource) : category?.name ?? (eventsMode ? 'اخبار روز' : viewTitle)}</h2>
+            {currentSource && <small>{health(currentSource).label} · آخرین دریافت موفق {datetime(health(currentSource).success)}</small>}
+          </div>
+          {currentSource && <details className="source-info"><summary>وضعیت منبع</summary><HealthDetails source={currentSource} /></details>}
+          {channel && <a dir="ltr" href={channel.site} target="_blank" rel="noreferrer">@{channel.site.split('/').pop()} <ArrowUpLeft size={14} /></a>}
+        </div>
         <div className="module-actions">
-          <Button onClick={() => refresh.mutate(undefined, { onSuccess: result => {
+          <Button title="به‌روزرسانی" onClick={() => refresh.mutate(undefined, { onSuccess: result => {
             notify(result.running ? 'دریافت خبرها آغاز شد' : status.data?.mode === 'demo' ? 'داده‌های نمایشی به‌روز هستند' : 'درخواست به‌روزرسانی ثبت شد');
             if (!result.running) void fetchFeed.refetch();
           } })} disabled={refresh.isPending || status.data?.running}><RefreshCw size={16} className={status.data?.running ? 'spin' : ''} />به‌روزرسانی</Button>
-          <Button variant="primary" onClick={() => onNews({ view: 'generate' })}><Sparkles size={16} />نگارش هوشمند</Button>
+          <Button className="wire-create-small" variant="primary" onClick={() => compose()}><Plus size={16} />ایجاد خبر</Button>
         </div>
       </div>
       <div className="module-toolbar">
         <div className="segmented" aria-label="نوع نمایش خبر">
-          <button className={!eventsMode ? 'active' : ''} onClick={() => apply({ view: undefined })}><LayoutList size={15} />مطالب</button>
-          <button className={eventsMode ? 'active' : ''} onClick={() => apply({ view: 'events' })}><Network size={15} />رویدادها</button>
+          <button className={!eventsMode ? 'active' : ''} onClick={() => apply({ view: undefined, flag })}><LayoutList size={15} />تازه‌ترین</button>
+          <button className={eventsMode ? 'active' : ''} onClick={() => apply({ view: 'events', flag })}><Network size={15} />گروه‌بندی</button>
         </div>
         <form className="news-search" onSubmit={event => { event.preventDefault(); apply({ q: input.trim() || undefined }); }}>
           <button aria-label="جستجو" type="submit"><Search size={17} /></button>
@@ -168,29 +201,31 @@ export function NewsWorkspace({ view, search, onNews, sources, changePreferences
           {input ? <IconButton label="پاک‌کردن جستجو" onClick={() => { setInput(''); apply({ q: undefined }); }}><X size={15} /></IconButton> : <kbd>/</kbd>}
         </form>
         <div className="toolbar-filters">
-          {!eventsMode && <><Select aria-label="فیلتر منبع" value={search.source ?? ''} onChange={event => apply({ source: event.target.value || undefined })}>
-            <option value="">همه منابع</option>{sources.filter(source => ['LOCAL', 'SOCIAL', 'INTERNATIONAL', 'MANUAL'].includes(source.kind)).map(source => <option key={source.id} value={source.id}>{source.name}</option>)}</Select>
-          <Button className={filtersOpen || search.section || search.language || search.period ? 'filter-active' : ''} onClick={() => setFiltersOpen(value => !value)}><Filter size={15} />فیلترها<ChevronDown size={13} /></Button></>}
-          <IconButton label={focus ? 'خروج از نمایش متمرکز' : 'نمایش متمرکز'} onClick={toggleFocus}>{focus ? <Minimize2 size={17} /> : <Maximize2 size={17} />}</IconButton>
+          <Select aria-label="وضعیت خبر" value={flag ?? ''} onChange={event => apply({ view: eventsMode ? 'events' : undefined, flag: (event.target.value || undefined) as FeedFilters['flag'] })}>
+            <option value="">همه مطالب</option><option value="unread">خوانده‌نشده</option><option value="breaking">فوری</option><option value="bookmarks">ذخیره‌شده</option>
+          </Select>
+          <Button aria-label="فیلترها" aria-expanded={filtersOpen} className={filtersOpen || search.section || search.language || search.period ? 'filter-active' : ''} onClick={() => setFiltersOpen(value => !value)}><Filter size={15} />فیلترها<ChevronDown size={13} /></Button>
+          {!channel && <IconButton label={focus ? 'خروج از نمایش متمرکز' : 'نمایش متمرکز'} onClick={toggleFocus}>{focus ? <Minimize2 size={17} /> : <Maximize2 size={17} />}</IconButton>}
         </div>
       </div>
-      {filtersOpen && !eventsMode && <div className="filter-row">
-        <Select aria-label="بخش" value={search.section ?? ''} onChange={event => apply({ section: event.target.value || undefined })}><option value="">همه بخش‌ها</option><option value="economy">اقتصاد</option></Select>
+      {filtersOpen && <div className="filter-row">
+        <Select aria-label="بخش" value={search.section ?? ''} onChange={event => apply({ section: event.target.value || undefined })}><option value="">همه بخش‌ها</option><option value="economy">اقتصاد</option>
+          {[...sections].filter(s => !/^(economy|اقتصاد|اقتصادی)$/i.test(s)).map(s => <option key={s} value={s}>{s}</option>)}</Select>
         <Select aria-label="زبان مطلب" value={search.language ?? ''} onChange={event => apply({ language: (event.target.value || undefined) as FeedFilters['language'] })}><option value="">همه زبان‌ها</option><option value="fa">فارسی</option><option value="en">انگلیسی</option></Select>
         <Select aria-label="بازه زمانی" value={search.period ?? ''} onChange={event => apply({ period: (event.target.value || undefined) as FeedFilters['period'] })}><option value="">همه زمان‌ها</option><option value="1">یک ساعت اخیر</option><option value="6">شش ساعت اخیر</option><option value="24">۲۴ ساعت اخیر</option><option value="168">هفت روز اخیر</option></Select>
         <Button variant="ghost" onClick={() => setSaveSearch(true)}><Bookmark size={15} />ذخیره جستجو</Button>
       </div>}
       {refresh.isError && <p className="error-text toolbar-error">{refresh.error.message}</p>}
     </section>
-    <div className="news-split" style={{ '--feed-width': (width ?? preferences.feedWidth) + 'px' } as React.CSSProperties}>
+    <div className={'news-split ' + (channel ? 'channel-mode' : '')} style={{ '--feed-width': (width ?? preferences.feedWidth) + 'px' } as React.CSSProperties}>
       <section className="feed-pane" aria-label={eventsMode ? 'فهرست رویدادها' : 'فهرست مطالب'}>
-        <div className="feed-header"><div><b>{eventsMode ? 'آخرین رویدادها' : 'آخرین مطالب'}</b>
+        <div className="feed-header"><div><b>{channel ? 'پیام‌ها' : eventsMode ? 'آخرین رویدادها' : 'آخرین مطالب'}</b>
           <span className="count-pill">{number(eventsMode ? eventList.data?.length ?? 0 : fetchFeed.data?.pages[0]?.total ?? 0)}</span></div>
-          <IconButton label={preferences.density === 'compact' ? 'نمایش باز' : 'نمایش فشرده'} onClick={() =>
-            changePreferences({ density: preferences.density === 'compact' ? 'comfortable' : 'compact' })}><LayoutList size={17} /></IconButton>
+          {channel ? <small className="muted">نمای عمومی تلگرام · ممکن است برخی پیام‌ها در دسترس نباشند</small> : <IconButton label={preferences.density === 'compact' ? 'نمایش باز' : 'نمایش فشرده'} onClick={() =>
+            changePreferences({ density: preferences.density === 'compact' ? 'comfortable' : 'compact' })}><LayoutList size={17} /></IconButton>}
         </div>
         {selection.length > 0 && <div className="selection-bar"><span>{number(selection.length)} انتخاب</span>
-          <IconButton label="نگارش از انتخاب‌ها" onClick={() => onNews({ view: 'generate' })}><Sparkles size={16} /></IconButton>
+          <Button onClick={() => compose(selection)}><Plus size={15} />{hasComposer ? 'افزودن به خبر' : 'ایجاد خبر'}</Button>
           <IconButton label="دسته‌بندی مطالب" onClick={() => setGroupReports(true)}><Network size={16} /></IconButton>
           <IconButton label="پاک‌کردن انتخاب" onClick={() => setSelection([])}><X size={16} /></IconButton>
         </div>}
@@ -203,9 +238,12 @@ export function NewsWorkspace({ view, search, onNews, sources, changePreferences
               : <Empty title="رویدادی پیدا نشد" description="با انتخاب مطالب می‌توانید یک رویداد بسازید." />
             : fetchFeed.isPending ? <Waiting />
               : fetchFeed.isError && !rows.length ? <Failure error={fetchFeed.error} retry={fetchFeed.refetch} />
-                : rows.length ? rows.map(report => <FeedItem key={report.id} report={report} active={selectedId === report.id}
+                : rows.length ? rows.map((report, index) => <Fragment key={report.id}>
+                  <DateDivider item={report} previous={rows[index - 1]} />
+                  {channel ? <ChannelMessage report={report} selected={selection.includes(report.id)} select={() => toggleSelection(report.id)}
+                    onState={data => patch.mutate({ id: report.id, ...data })} /> : <FeedItem report={report} active={selectedId === report.id}
                   open={() => openReport(report)} select={() => toggleSelection(report.id)} selected={selection.includes(report.id)}
-                  compact={preferences.density === 'compact'} bookmark={() => patch.mutate({ id: report.id, bookmarked: !report.bookmarked })} />)
+                  compact={preferences.density === 'compact'} bookmark={() => patch.mutate({ id: report.id, bookmarked: !report.bookmarked })} />}</Fragment>)
                   : <Empty title={status.data?.running ? 'خوراک‌ها در حال بررسی هستند' : 'مطلبی پیدا نشد'}
                     description={status.data?.running ? 'با پایان دریافت، مطالب در اینجا ظاهر می‌شوند.' : 'فیلترها را تغییر دهید یا وضعیت منابع را بررسی کنید.'}
                     action={<Button variant="ghost" onClick={() => onNews({ view: 'sources' })}>وضعیت منابع<ArrowLeft size={14} /></Button>} />}
@@ -229,10 +267,10 @@ export function NewsWorkspace({ view, search, onNews, sources, changePreferences
       <section className="reader-pane" aria-label="خواندن و بررسی خبر">
         <div className="mobile-back"><Button variant="ghost" onClick={() => setPhoneReader(false)}><LayoutList size={16} />بازگشت به فهرست</Button></div>
         {currentEvent && !search.report ? eventQuery.isPending ? <Waiting /> : eventQuery.isError ? <Failure error={eventQuery.error} retry={eventQuery.refetch} /> :
-          <EventView event={eventQuery.data} openReport={openReport} onGenerate={ids => { setSelection(ids); onNews({ view: 'generate' }); }} />
+          <EventView event={eventQuery.data} openReport={openReport} onGenerate={ids => compose(ids)} />
           : selectedId ? detail.isPending ? <Waiting /> : detail.isError ? <Failure error={detail.error} retry={detail.refetch} /> :
             <ReportReader key={detail.data.id} report={detail.data} onEvent={openEvent} onOpen={openReport}
-              onGenerate={() => { setSelection([detail.data.id]); onNews({ view: 'generate' }); }}
+              onGenerate={() => compose([detail.data.id])}
               onState={value => patch.mutate({ id: detail.data.id, ...value })} stateError={patch.error?.message} ai={status.data?.aiConfigured ?? false} />
             : <Empty icon={<Newspaper size={26} />} title="مطلبی را برای خواندن انتخاب کنید" />}
       </section>

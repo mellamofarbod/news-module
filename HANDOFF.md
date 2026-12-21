@@ -1,6 +1,6 @@
 # Newsroom handoff
 
-Updated 2026-12-21 for **v0-1.1.0-lead-images-and-preview**. Read [AGENTS.md](AGENTS.md) for the user's working preferences and local commit policy. Use [README.md](README.md) for startup, configuration, LAN deployment and tests.
+Updated 2026-12-21 for **v0-1.2.0-source-first-news-workspace**. Read [AGENTS.md](AGENTS.md) for the user's working preferences and local commit policy. Use [README.md](README.md) for startup, configuration, LAN deployment and tests.
 
 ## Resume here
 
@@ -17,6 +17,14 @@ Updated 2026-12-21 for **v0-1.1.0-lead-images-and-preview**. Read [AGENTS.md](AG
 - Live collection checks public feeds every five minutes and supports manual refresh, source and section settings, coverage gaps and manual reports. Demo data is separate by mode. Watch alerts, Intel and lineage are editorial aids. Similarity and first observation provide evidence of related coverage but cannot prove origin.
 - Sources include IRNA, ISNA, Tasnim, the public Telegram channels ecoiran_webtv and JournalistsClub1, plus Iran coverage from Bloomberg, The Economist, CNBC and Reuters. Google News provides broader discovery and world headlines. Google Trends shows regional searches. Preserve original headlines with optional Persian translation.
 
+## News workspace decisions
+
+- The News team works independently of a separate editorial management app. Keep this module self-contained with a rolling اخبار روز wire, a single ایجاد خبر action and اخبار تولیدشده. Do not add approvals, assignments or a separate production navigation hierarchy.
+- source-navigation.tsx and workspace.tsx handle the nine-source sidebar, time and group views, health and source filters. telegram.tsx renders individual channels. Retrieval is periodic, public and sometimes incomplete. Disabled, stale and partial coverage states are separate from publishing activity.
+- International collection uses only Iran, Tehran and Hormuz, case-insensitive, as whole words in the headline or summary. Migration 20261221000000_newswire applies this rule to historical rows via the generated wireEligible column. Keep collection and SQL rules aligned. Google discovery and Trends keep the configurable keyword list.
+- news-maker.tsx handles the modal, source selection, manual articles, explicit AI generation and archive. One in-memory session survives minimization. The underlying newswire stays mounted. Save before reload. Suggestions use event membership and text similarity over a 48-hour window, with at most five results and no model call. Never auto-attach suggestions.
+- API additions include source activity on GET /sources, filtered event coverage, GET /suggestions, GET /archive with search and cursor pagination, POST /drafts for manual writing and DELETE /drafts/:id. Draft updates can change sources. Deletion cascades to image and versions.
+
 ## AI and lead images
 
 - Backend-only settings are `AI_BASE_URL`, `AI_API_KEY`, `AI_MODEL` and optional `AI_API_STYLE`. See [the provider guide](ai-llm-howto.md). ai-provider.ts handles transport. ai-response.ts handles JSON and streamed responses, including SSE returned despite `stream: false`.
@@ -28,6 +36,6 @@ Updated 2026-12-21 for **v0-1.1.0-lead-images-and-preview**. Read [AGENTS.md](AG
 ## Verification
 
 - Prisma migration `20261220000200_draft_image` applied to the local DB and tested on empty PostgreSQL. Original PNG bytes and caption survived an isolated database container restart.
-- Type checks, the production build, 12 backend tests and 5 Chrome tests passed. Vite warned that the main JS chunk slightly exceeds 500 kB. Chrome tests use a local fixture for text and images. They cover fallback, failure, retry, removal, persistence, preferences and unsaved preview. Checked preview widths of 420, 1024 and 1366 pixels.
+- For v0-1.2.0, applied the migration locally and regenerated Prisma. Type checks, production builds, 12 backend tests and 9 Chrome tests passed. Vite warned that the main JS chunk slightly exceeds 500 kB. Checked the running workspace at 1440, 1366, 1024 and 420 pixels. Tests include filtered international coverage, Telegram, manual editing, minimization, suggestions, archive, generation and image fallback. The automated tests use a local provider fixture.
 - A live Astra + Flare smoke test returned a 1672 × 941 PNG in about 44 seconds. Do not assume square results. The Sunburst fallback was tested using the fixture provider.
 - A separate Compose stack with cached runtime images and mounted production builds served a fixture PNG through Nginx before and after an API restart. A fresh Docker build failed downloading the Debian package index (apt exit 100). Retry the standard Compose build with working registry and Debian access before LAN rollout. The LAN host was not updated.
